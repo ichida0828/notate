@@ -9,6 +9,22 @@ import java.util.Locale
 /** 一覧に出す 1 件分。 */
 data class RecordingEntry(val id: String, val dir: File, val info: SessionInfo, val hasTranscript: Boolean) {
     val audioFile: File get() = File(dir, RecordingStore.AUDIO)
+    val transcriptFile: File get() = File(dir, RecordingStore.TRANSCRIPT)
+
+    /** 文字起こしの進捗（0〜100）。録音が空なら 0。 */
+    fun progressPercent(): Int {
+        val total = info.durationSec * AudioUtils.SAMPLE_RATE
+        if (info.transcribed) return 100
+        if (total <= 0) return 0
+        return (info.transcribedSamples * 100 / total).toLong().coerceIn(0, 99).toInt()
+    }
+
+    /** 一覧に出す状態: 未／途中 n%／済み。 */
+    fun statusText(): String = when {
+        info.transcribed -> "済み"
+        info.transcribedSamples > 0 -> "途中 ${progressPercent()}%"
+        else -> "未"
+    }
 
     /** 画面の一覧用の 1 行。 */
     fun label(): String {
@@ -43,6 +59,19 @@ object RecordingStore {
                 RecordingEntry(dir.name, dir, info, File(dir, TRANSCRIPT).let { it.isFile && it.length() > 0 })
             }
             .sortedByDescending { it.info.startedAtMs }
+
+    /** title・course だけを書き換える（他の欄は今の session.json のまま）。 */
+    fun updateMeta(dir: File, title: String, course: String) {
+        val info = SessionStore.read(dir) ?: return
+        SessionStore.write(dir, info.copy(title = title.trim(), course = course.trim()))
+    }
+
+    /** 録音フォルダを中身ごと消す。戻り値は消せたか。 */
+    fun delete(dir: File): Boolean = dir.deleteRecursively()
+
+    /** 空でない科目の一覧。重複を除き、名前順。 */
+    fun courses(list: List<RecordingEntry>): List<String> =
+        list.map { it.info.course.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
 
     /** 復元後の session。長さはデータ長から求める。 */
     fun recovered(info: SessionInfo, dataLengthBytes: Long): SessionInfo =

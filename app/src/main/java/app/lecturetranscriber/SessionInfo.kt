@@ -19,12 +19,25 @@ data class SessionInfo(
     val transcriptBytes: Long = 0,
     /** 最後まで文字起こしが済んだか。 */
     val transcribed: Boolean = false,
+    /** ユーザーが付けた名前。空なら日時から作った表示名を使う。 */
+    val title: String = "",
+    /** 科目名（自由入力）。空なら未設定。 */
+    val course: String = "",
 ) {
     val isFinished: Boolean get() = state == STATE_FINISHED
+
+    /** 画面に出す名前。title が空なら「yyyy-MM-dd HH:mm の録音」。 */
+    fun displayTitle(): String = displayTitle(title, startedAtMs)
 
     companion object {
         const val STATE_RECORDING = "recording"
         const val STATE_FINISHED = "finished"
+
+        fun displayTitle(title: String, startedAtMs: Long): String =
+            title.ifBlank { formatDateTime(startedAtMs) + " の録音" }
+
+        fun formatDateTime(ms: Long): String =
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.JAPAN).format(java.util.Date(ms))
     }
 }
 
@@ -39,6 +52,8 @@ object SessionJson {
         o.put("transcribedSamples", s.transcribedSamples)
         o.put("transcriptBytes", s.transcriptBytes)
         o.put("transcribed", s.transcribed)
+        o.put("title", s.title)
+        o.put("course", s.course)
         return o.toString(2)
     }
 
@@ -55,6 +70,8 @@ object SessionJson {
             transcribedSamples = o.optLong("transcribedSamples", 0),
             transcriptBytes = o.optLong("transcriptBytes", 0),
             transcribed = o.optBoolean("transcribed", false),
+            title = o.optString("title", ""),
+            course = o.optString("course", ""),
         )
     } catch (_: Exception) {
         null
