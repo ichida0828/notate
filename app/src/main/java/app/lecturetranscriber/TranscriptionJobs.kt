@@ -48,18 +48,19 @@ object TranscriptionJobs {
 
     /**
      * 文字起こしを始める。別の文字起こし・録音が動いているときは何もせず false を返す。
-     * 言語とスレッド数は [AppSettings] の今の値を使う。
+     * 言語は [AppSettings] の今の値、スレッド数は [threadsOverride] か [AppSettings] の今の値を使う。
      */
-    fun start(context: Context, id: String): Boolean {
+    fun start(context: Context, id: String, threadsOverride: Int? = null): Boolean {
         val app = context.applicationContext
         synchronized(lock) {
-            if (runningId != null || RecordingState.state.value.recording || LlmJobs.anyRunning()) return false
+            val rec = RecordingState.state.value
+            if (runningId != null || rec.recording || rec.liveRunning || LlmJobs.anyRunning()) return false
             runningId = id
             cancelRequested = false
         }
         update(id) { JobState(running = true, finishedSeq = it.finishedSeq) }
         val language = AppSettings.language(app)
-        val threads = AppSettings.threads(app)
+        val threads = threadsOverride ?: AppSettings.threads(app)
         val dir = File(RecordingStore.root(app), id)
         scope.launch {
             try {

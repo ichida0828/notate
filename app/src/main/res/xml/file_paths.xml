@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 録音フォルダ（files/recordings/<id>/photos/ にカメラが書き込む） -->
+    <external-files-path name="recordings" path="recordings/" />
+    <!-- 書き出しの共有用の一時ファイル -->
+    <cache-path name="export" path="export/" />
+</paths>

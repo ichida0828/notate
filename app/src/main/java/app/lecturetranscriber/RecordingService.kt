@@ -30,6 +30,8 @@ import java.io.RandomAccessFile
  */
 class RecordingService : Service() {
     private var worker: Thread? = null
+    private var live: Thread? = null
+    private var liveThreads = 2
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var stopRequested = false
     @Volatile private var samplesWritten = 0L
@@ -64,12 +66,19 @@ class RecordingService : Service() {
         }
 
         val dir = File(RecordingStore.root(this), id)
+        // 録音しながらの文字起こし。設定がオンで、モデルがあり、CPU が対応しているときだけ
+        val liveWanted = AppSettings.liveTranscribe(this)
+        val liveOn = liveWanted && ModelStore.modelFile(this).exists() && CompatCheck.errorMessage(CpuInfo.read()) == null
+        liveThreads = AppSettings.liveThreads(this)
         var raf: RandomAccessFile? = null
         var rec: AudioRecord? = null
         try {
             dir.mkdirs()
             val free = StatFs(dir.path).availableBytes
-            val warn = if (free < LOW_SPACE_WARN) "空き容量が少なくなっています（残り ${free / 1048576} MB）。長い録音は途中で止まるおそれがあります。" else null
+            val warns = ArrayList<String>()
+            if (free < LOW_SPACE_WARN) warns.add("空き容量が少なくなっています（残り ${free / 1048576} MB）。長い録音は途中で止まるおそれがあります。")
+            if (liveWanted && !liveOn) warns.add("文字起こしのモデルが使えないため、録音しながらの文字起こしは行いません。")
+            val warn = warns.joinToString("\n").ifEmpty { null }
 
             val minBuf = AudioRecord.getMinBufferSize(
                 AudioUtils.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -85,7 +94,12 @@ class RecordingService : Service() {
             sessionDir = dir
             samplesWritten = 0
             stopRequested = false
-            RecordingState.update { RecState(recording = true, activeId = id, notice = warn, finishedSeq = it.finishedSeq, lastFinishedId = it.lastFinishedId) }
+            RecordingState.update {
+                RecState(
+                    recording = true, activeId = id, notice = warn, finishedSeq = it.finishedSeq,
+                    lastFinishedId = it.lastFinishedId, liveRunning = liveOn, liveSeq = it.liveSeq,
+                )
+            }
             SessionStore.write(dir, session)
             raf = RandomAccessFile(File(dir, RecordingStore.AUDIO), "rw")
             raf.write(WavFormat.header(0))
@@ -100,7 +114,7 @@ class RecordingService : Service() {
             try { raf?.close() } catch (_: Exception) {}
             // 空のフォルダを残さない（session.json だけの録音が recording のまま残らないようにする）
             dir.deleteRecursively()
-            RecordingState.update { it.copy(recording = false, activeId = null, notice = "録音を開始できませんでした: ${e.message}") }
+            RecordingState.update { it.copy(recording = false, activeId = null, liveRunning = false, notice = "録音を開始できませんでした: ${e.message}") }
             releaseWakeLock()
             finishService()
             return
@@ -109,6 +123,32 @@ class RecordingService : Service() {
         val r = rec!!
         val f = raf!!
         worker = Thread({ recordLoop(r, f, dir) }, "recording-writer").also { it.start() }
+        if (liveOn) {
+            val app = applicationContext
+            val language = AppSettings.language(app)
+            val threads = liveThreads
+            live = Thread({ runLive(app, dir, language, threads) }, "live-transcriber").also { it.start() }
+        }
+    }
+
+    /** 録音中の文字起こし。録音の書き込みとは別のスレッドで動く。 */
+    private fun runLive(app: Context, dir: File, language: String?, threads: Int) {
+        LiveTranscriber(
+            app, File(dir, RecordingStore.AUDIO), File(dir, RecordingStore.TRANSCRIPT), language, threads,
+            availableSamples = { samplesWritten },
+            stopRequested = { stopRequested },
+            onBlock = { end, bytes, text ->
+                // session.json の進み具合を更新する（録音側の checkpoint と同じ session を共有する）
+                val snapshot = synchronized(lock) {
+                    session = session.copy(transcribedSamples = end, transcriptBytes = bytes)
+                    session
+                }
+                try { SessionStore.write(dir, snapshot) } catch (_: Exception) {}
+                val added = TranscriptParser.parse(text).map { it.text }.filter { it.isNotBlank() }
+                RecordingState.update { it.copy(liveTail = (it.liveTail + added).takeLast(LIVE_TAIL_LINES), liveSeq = it.liveSeq + 1) }
+            },
+            onError = { msg -> RecordingState.update { it.copy(notice = msg) } },
+        ).run()
     }
 
     private fun recordLoop(rec: AudioRecord, raf: RandomAccessFile, dir: File) {
@@ -118,6 +158,8 @@ class RecordingService : Service() {
         var lastCheckpoint = 0L
         var lastSecond = -1L
         var notice: String? = null
+        // 文字起こしの負荷があっても音声の取りこぼしが出ないよう、書き込みスレッドの優先度を上げる
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) } catch (_: Exception) {}
         try {
             rec.startRecording()
             while (!stopRequested) {
@@ -157,6 +199,7 @@ class RecordingService : Service() {
         } catch (e: Exception) {
             notice = "録音中にエラーが起きたため停止しました: ${e.message}"
         } finally {
+            stopRequested = true // 録音中の文字起こしにも終わりを知らせる
             try { rec.stop() } catch (_: Exception) {}
             rec.release()
             // 終了処理: 最後のヘッダー書き直し、finished への更新
@@ -167,11 +210,20 @@ class RecordingService : Service() {
             }
             try { raf.close() } catch (_: Exception) {}
             val id = dir.name
+            val hadLive = live != null
             RecordingState.update {
                 it.copy(
                     recording = false, activeId = null, notice = notice,
                     finishedSeq = it.finishedSeq + 1, lastFinishedId = id,
                 )
+            }
+            // 録音中の文字起こしの最後のブロックが終わるのを待つ（WAKE_LOCK はそれまで持つ）
+            try { live?.join() } catch (_: InterruptedException) {}
+            live = null
+            RecordingState.update { it.copy(liveRunning = false, finishedSeq = it.finishedSeq + 1) }
+            // 残りの文字起こしを、続きとして自動で始める（スレッド数は録音中と同じにして、モデルを開き直さない）
+            if (hadLive && samplesWritten > 0) {
+                try { TranscriptionJobs.start(applicationContext, id, liveThreads) } catch (_: Throwable) {}
             }
             releaseWakeLock()
             worker = null
@@ -280,6 +332,7 @@ class RecordingService : Service() {
         private const val WAKE_LOCK_TIMEOUT_MS = 6L * 60 * 60 * 1000
         private const val LOW_SPACE_WARN = 500L * 1024 * 1024
         private const val LOW_SPACE_STOP = 100L * 1024 * 1024
+        private const val LIVE_TAIL_LINES = 3
 
         /** 録音を始める。アプリが前面にあるときだけ呼ぶこと（Android 14 以降の制約）。 */
         fun start(context: Context) {

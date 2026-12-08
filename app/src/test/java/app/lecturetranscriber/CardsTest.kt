@@ -36,6 +36,16 @@ class CardsTest {
     }
 
     @Test
+    fun QとAが別の行でも読む() {
+        // エミュレーターで LFM2.5-1.2B-JP が実際に出した形
+        val text = "Q: スラック変数の役割は何ですか？\nA: 制約条件を等式化する。\n\nQ: 二つ目\n\nA: 答え2\nQ: 答えなし\n前置きの文"
+        assertEquals(
+            listOf(Card("スラック変数の役割は何ですか？", "制約条件を等式化する。"), Card("二つ目", "答え2")),
+            Cards.parse(text),
+        )
+    }
+
+    @Test
     fun 全角のコロンと区切りと重複() {
         val cards = Cards.parse("Ｑ：全角 ｜｜｜ Ａ：ぜんかく\nQ: 同じ ||| A: 一\nQ: 同じ ||| A: 二")
         assertEquals(listOf(Card("全角", "ぜんかく"), Card("同じ", "一")), cards)

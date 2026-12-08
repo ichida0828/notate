@@ -24,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -91,6 +92,8 @@ private fun SettingsMain(onBack: () -> Unit, onOpenGlossary: () -> Unit) {
 
     var language by remember { mutableStateOf(AppSettings.language(context)) }
     var threads by remember { mutableStateOf(AppSettings.threads(context)) }
+    var liveOn by remember { mutableStateOf(AppSettings.liveTranscribe(context)) }
+    var liveThreads by remember { mutableStateOf(AppSettings.liveThreads(context)) }
 
     var llmModel by remember { mutableStateOf(AppSettings.llmModel(context)) }
     var llmThreads by remember { mutableStateOf(AppSettings.llmThreads(context)) }
@@ -291,6 +294,36 @@ private fun SettingsMain(onBack: () -> Unit, onOpenGlossary: () -> Unit) {
             }
         }
         Text("※ スレッド数を変えると、次の文字起こしでモデルを開き直します（読み込みに時間がかかります）", style = MaterialTheme.typography.bodySmall)
+
+        Text("録音しながら文字起こし", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(
+                checked = liveOn,
+                onCheckedChange = {
+                    liveOn = it
+                    AppSettings.setLiveTranscribe(context, it)
+                },
+            )
+            Text(if (liveOn) "オン（録音中にも文字起こしを進めます）" else "オフ（録音を止めてから文字起こしします）")
+        }
+        Text("録音中のスレッド数（少ないほど発熱と電池の消費を抑えられます）", style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (1..4).forEach { n ->
+                FilterChip(
+                    selected = liveThreads == n,
+                    onClick = {
+                        liveThreads = n
+                        AppSettings.setLiveThreads(context, n)
+                    },
+                    enabled = liveOn,
+                    label = { Text("$n") },
+                )
+            }
+        }
+        Text(
+            "※ 録音中も CPU を使うので、端末が温まり、電池が減ります。長い録音では「オフ」にすると抑えられます。録音を始めた時点の設定が使われます",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         Text("情報", style = MaterialTheme.typography.titleMedium)
         Text("CPU: ${cpu.summary()}", style = MaterialTheme.typography.bodySmall)

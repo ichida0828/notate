@@ -24,11 +24,28 @@ object Cards {
     fun parse(text: String): List<Card> {
         val out = ArrayList<Card>()
         val seen = HashSet<String>()
+        // 区切り無しで「Q: …」の次の行に「A: …」が来る形（小さいモデルがよく出す）も読む
+        var pendingQ: String? = null
         for (raw in text.lineSequence()) {
             var line = raw.trim().replace("**", "").replace("`", "")
             line = BULLET.replace(line, "")
             val parts = SEPARATOR.split(line, 2)
-            if (parts.size != 2) continue
+            if (parts.size != 2) {
+                if (Q_PREFIX.containsMatchIn(line)) {
+                    pendingQ = Q_PREFIX.replace(line, "").trim().ifEmpty { null }
+                } else if (A_PREFIX.containsMatchIn(line) && pendingQ != null) {
+                    val q = pendingQ
+                    val a = A_PREFIX.replace(line, "").trim()
+                    pendingQ = null
+                    if (a.isNotEmpty() && seen.add(q)) out.add(Card(q, a))
+                } else if (line.isEmpty()) {
+                    // 空行は Q と A の間に挟まることがあるので、待っている問題は残す
+                } else {
+                    pendingQ = null
+                }
+                continue
+            }
+            pendingQ = null
             val q = Q_PREFIX.replace(parts[0].trim(), "").trim()
             val a = A_PREFIX.replace(parts[1].trim(), "").trim()
             if (!Q_PREFIX.containsMatchIn(parts[0].trim()) && !A_PREFIX.containsMatchIn(parts[1].trim())) continue

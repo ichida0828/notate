@@ -15,6 +15,12 @@ data class RecState(
     /** 録音が 1 回終わるたびに増える（一覧の更新用）。 */
     val finishedSeq: Int = 0,
     val lastFinishedId: String? = null,
+    /** 録音中の文字起こしが動いているか（録音を止めたあと、最後のブロックが終わるまで true）。 */
+    val liveRunning: Boolean = false,
+    /** 録音中に文字起こしできた本文の最後の数文（ホームの録音中カード用）。 */
+    val liveTail: List<String> = emptyList(),
+    /** 録音中の文字起こしでブロックが終わるたびに増える（詳しい画面が本文を読み直す合図）。 */
+    val liveSeq: Int = 0,
 )
 
 object RecordingState {

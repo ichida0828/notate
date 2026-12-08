@@ -54,6 +54,11 @@ object LongTranscriber {
                 info = info.copy(transcribedSamples = 0, transcriptBytes = 0, transcribed = false)
                 SessionStore.write(dir, info)
             }
+            // 録音中の文字起こしが最後まで済ませていた場合は、ここで済みにする
+            if (start >= total && !info.transcribed) {
+                info = info.copy(transcribed = true)
+                SessionStore.write(dir, info)
+            }
             if (transcript.isFile && transcript.length() > 0) onText(transcript.readText())
 
             val runStartSamples = start
@@ -101,7 +106,8 @@ object LongTranscriber {
         if (file.length() > bytes) RandomAccessFile(file, "rw").use { it.setLength(bytes) }
     }
 
-    private fun appendSynced(file: File, text: String) {
+    /** 録音中の文字起こし（[LiveTranscriber]）からも使う。 */
+    internal fun appendSynced(file: File, text: String) {
         FileOutputStream(file, true).use {
             it.write(text.toByteArray(Charsets.UTF_8))
             it.fd.sync()

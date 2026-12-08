@@ -37,27 +37,39 @@ sealed interface TranscriptItem {
 
     /** ブックマーク（ミリ秒）。 */
     data class Mark(val ms: Long) : TranscriptItem
+
+    /** 板書写真（録音開始からのミリ秒と、写真のファイル名）。 */
+    data class Photo(val ms: Long, val name: String) : TranscriptItem
 }
+
+/** 本文の中に差し込む写真の位置。 */
+data class PhotoMark(val ms: Long, val name: String)
 
 /** 本文リストの組み立てと再生位置の判定。Android に依存しない。 */
 object TranscriptItems {
-    /** ブックマークを、その時刻を含む行（開始が時刻以前の最後の行）の前に差し込む。行が無ければ末尾に並べる。 */
-    fun build(lines: List<TranscriptLine>, bookmarksMs: List<Long>): List<TranscriptItem> {
-        val before = HashMap<Int, MutableList<Long>>()
-        val tail = ArrayList<Long>()
-        for (b in bookmarksMs.sorted()) {
+    /**
+     * ブックマークと写真を、その時刻を含む行（開始が時刻以前の最後の行）の前に差し込む。行が無ければ末尾に並べる。
+     * 同じ行の前では時刻順（同時刻はブックマークが先）。
+     */
+    fun build(lines: List<TranscriptLine>, bookmarksMs: List<Long>, photos: List<PhotoMark> = emptyList()): List<TranscriptItem> {
+        val marks = ArrayList<Pair<Long, TranscriptItem>>()
+        for (b in bookmarksMs) marks.add(b to TranscriptItem.Mark(b))
+        for (p in photos) marks.add(p.ms to TranscriptItem.Photo(p.ms, p.name))
+        val before = HashMap<Int, MutableList<TranscriptItem>>()
+        val tail = ArrayList<TranscriptItem>()
+        for ((ms, item) in marks.sortedBy { it.first }) {
             if (lines.isEmpty()) {
-                tail.add(b)
+                tail.add(item)
             } else {
-                before.getOrPut(currentLine(lines, b).coerceAtLeast(0)) { ArrayList() }.add(b)
+                before.getOrPut(currentLine(lines, ms).coerceAtLeast(0)) { ArrayList() }.add(item)
             }
         }
         val out = ArrayList<TranscriptItem>()
         for ((i, line) in lines.withIndex()) {
-            before[i]?.forEach { out.add(TranscriptItem.Mark(it)) }
+            before[i]?.let { out.addAll(it) }
             out.add(TranscriptItem.Line(i, line))
         }
-        tail.forEach { out.add(TranscriptItem.Mark(it)) }
+        out.addAll(tail)
         return out
     }
 

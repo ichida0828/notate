@@ -49,4 +49,25 @@ object BlockPlanner {
         val pcm = read(from, radius * 2)
         return from + quietestCenter(pcm, window)
     }
+
+    const val LIVE_BLOCK_SAMPLES = 30L * RATE  // 録音しながらの文字起こしのブロック長（約 30 秒）
+    const val LIVE_RADIUS = 10 * RATE          // 30 秒の前後 10 秒（20〜40 秒）の中で切る
+
+    /**
+     * 録音中のブロックの終端。[available]（書き込み済みのサンプル数）が start + ブロック長 + 探索幅
+     * （既定で 40 秒）に届くまでは null（まだ切れない）。届いたら、start + 20〜40 秒の中で最も静かな窓の中央。
+     * 探索範囲がすべて書き込み済みになってから切るので、まだ書かれていない所は読まない。
+     */
+    fun liveBlockEnd(
+        start: Long,
+        available: Long,
+        blockLen: Long = LIVE_BLOCK_SAMPLES,
+        radius: Int = LIVE_RADIUS,
+        window: Int = WINDOW,
+        read: (from: Long, count: Int) -> ShortArray,
+    ): Long? {
+        if (available - start < blockLen + radius) return null
+        val from = start + blockLen - radius
+        return from + quietestCenter(read(from, radius * 2), window)
+    }
 }

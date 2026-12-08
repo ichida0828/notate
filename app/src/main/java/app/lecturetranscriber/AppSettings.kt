@@ -9,6 +9,8 @@ object AppSettings {
     private const val KEY_THREADS = "threads"
     private const val KEY_LLM_MODEL = "llm_model"
     private const val KEY_LLM_THREADS = "llm_threads"
+    private const val KEY_LIVE = "live_transcribe"
+    private const val KEY_LIVE_THREADS = "live_threads"
     private const val LANG_AUTO = "auto"
 
     /** スレッド数の既定: min(4, CPU コア数)。 */
@@ -29,6 +31,20 @@ object AppSettings {
 
     fun setThreads(context: Context, n: Int) {
         prefs(context).edit().putInt(KEY_THREADS, n.coerceIn(1, 8)).apply()
+    }
+
+    /** 録音しながら文字起こしするか（既定はオン）。 */
+    fun liveTranscribe(context: Context): Boolean = prefs(context).getBoolean(KEY_LIVE, true)
+
+    fun setLiveTranscribe(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LIVE, on).apply()
+    }
+
+    /** 録音しながらの文字起こしのスレッド数（既定 2。発熱と電池を抑えるため少なめ）。 */
+    fun liveThreads(context: Context): Int = prefs(context).getInt(KEY_LIVE_THREADS, 2).coerceIn(1, 8)
+
+    fun setLiveThreads(context: Context, n: Int) {
+        prefs(context).edit().putInt(KEY_LIVE_THREADS, n.coerceIn(1, 8)).apply()
     }
 
     /** 選んでいる要約モデル。 */

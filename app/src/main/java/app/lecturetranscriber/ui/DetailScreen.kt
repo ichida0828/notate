@@ -1,6 +1,11 @@
 package app.lecturetranscriber.ui
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.os.SystemClock
@@ -56,6 +61,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.lecturetranscriber.CompatCheck
 import app.lecturetranscriber.CpuInfo
+import app.lecturetranscriber.ExportKind
+import app.lecturetranscriber.Exporter
+import app.lecturetranscriber.PhotoEntry
+import app.lecturetranscriber.PhotoMark
+import app.lecturetranscriber.PhotoStore
 import app.lecturetranscriber.JobState
 import app.lecturetranscriber.LlmJobState
 import app.lecturetranscriber.LlmJobs
@@ -105,6 +115,39 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     var showEdit by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
     var courses by remember { mutableStateOf<List<String>>(emptyList()) }
+    var photos by remember { mutableStateOf<List<PhotoEntry>>(emptyList()) }
+    var viewerName by remember { mutableStateOf<String?>(null) }
+    var showExport by remember { mutableStateOf(false) }
+    var exportKind by remember { mutableStateOf(ExportKind.MARKDOWN) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportMessage by remember { mutableStateOf<String?>(null) }
+
+    val photoActions = rememberPhotoActions(onAdded = { reloadTick++ }, onError = { message = it })
+
+    // 書き出し先を選んでもらい（SAF）、そこへ書く。形式ごとに MIME が違うので、起動するものを分ける
+    fun saveTo(kind: ExportKind, uri: android.net.Uri) {
+        exporting = true
+        exportMessage = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val out = context.contentResolver.openOutputStream(uri) ?: error("保存先を開けません")
+                    out.use { Exporter.write(dir, kind, it) }
+                }
+                exportMessage = "保存しました（${kind.label}）"
+                showExport = false
+            } catch (ex: Exception) {
+                exportMessage = "書き出しに失敗: ${ex.message ?: ex.javaClass.simpleName}"
+            } finally {
+                exporting = false
+            }
+        }
+    }
+    val saveLaunchers = ExportKind.entries.associateWith { k ->
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(k.mime)) { uri ->
+            if (uri != null) saveTo(k, uri)
+        }
+    }
 
     val compatError = remember { CompatCheck.errorMessage(CpuInfo.read()) }
     val modelExists = remember { ModelStore.modelFile(context).exists() }
@@ -112,10 +155,12 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     KeepScreenOn(job.running || llm.running)
 
     // ブロックが終わるたび・終わったとき・編集したときに読み直す
-    LaunchedEffect(id, job.finishedSeq, job.progress?.blockIndex, reloadTick) {
+    // 録音中は、録音中の文字起こしのブロックが終わるたび・録音が終わったときにも読み直す
+    LaunchedEffect(id, job.finishedSeq, job.progress?.blockIndex, reloadTick, rec.liveSeq, rec.finishedSeq) {
         val (info, text) = withContext(Dispatchers.IO) {
             SessionStore.read(dir) to (File(dir, RecordingStore.TRANSCRIPT).takeIf { it.isFile }?.readText() ?: "")
         }
+        photos = withContext(Dispatchers.IO) { PhotoStore.list(dir) }
         entry = info?.let { RecordingEntry(id, dir, it, text.isNotEmpty()) }
         fileText = text
         loaded = true
@@ -125,7 +170,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     // 実行中はライブ本文、それ以外はファイルの中身
     val bodyText = if (job.running) job.liveText else fileText
     val recordingNow = rec.activeId == id
-    val otherBusy = (TranscriptionJobs.anyRunning() && !job.running) || rec.recording || llmJobs.values.any { it.running }
+    val otherBusy = (TranscriptionJobs.anyRunning() && !job.running) || rec.recording || rec.liveRunning || llmJobs.values.any { it.running }
 
     // ---- 再生 ----
     val audioFile = remember(id) { File(dir, RecordingStore.AUDIO) }
@@ -216,7 +261,8 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     // ---- 本文 ----
     val lines = remember(bodyText) { TranscriptParser.parse(bodyText) }
     val bookmarksMs = remember(e?.info?.bookmarks) { (e?.info?.bookmarks ?: emptyList()).map { (it * 1000).toLong() } }
-    val items = remember(lines, bookmarksMs) { TranscriptItems.build(lines, bookmarksMs) }
+    val photoMarks = remember(photos) { photos.mapNotNull { p -> p.ms?.let { PhotoMark(it, p.name) } } }
+    val items = remember(lines, bookmarksMs, photoMarks) { TranscriptItems.build(lines, bookmarksMs, photoMarks) }
     val currentLine = if (player != null && (playing || positionMs > 0)) TranscriptItems.currentLine(lines, positionMs) else -1
     val currentItem by remember(items) {
         derivedStateOf { items.indexOfFirst { it is TranscriptItem.Line && it.index == currentLine } }
@@ -273,9 +319,15 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
 
         if (info.course.isNotBlank()) Text("科目: ${info.course}", style = MaterialTheme.typography.titleSmall)
         Text(
-            "${SessionInfo.formatDateTime(info.startedAtMs)}　長さ ${TranscriptFormat.formatDuration(info.durationSec)}",
+            "${SessionInfo.formatDateTime(info.startedAtMs)}　長さ ${TranscriptFormat.formatDuration(if (recordingNow) rec.elapsedSec.toDouble() else info.durationSec)}",
             style = MaterialTheme.typography.bodyMedium,
         )
+        if (recordingNow) {
+            Text(
+                "録音中です。再生・編集・要約・書き出し・削除は、録音を止めてからできます。本文は録音しながら追記されます（写真は撮れます）",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+            )
+        }
         if (bookmarksMs.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("★", style = MaterialTheme.typography.bodySmall)
@@ -290,16 +342,34 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
             }
         }
         playError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        if (recordingNow) Text("録音中のため再生できません", style = MaterialTheme.typography.bodySmall)
 
-        OutlinedButton(
-            onClick = {
-                scope.launch {
-                    courses = withContext(Dispatchers.IO) { RecordingStore.courses(RecordingStore.list(RecordingStore.root(context))) }
-                    showEdit = true
+        // 板書写真
+        Text("写真", style = MaterialTheme.typography.titleMedium)
+        PhotoAddButton(photoActions, id)
+        if (photos.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (p in photos) {
+                    PhotoThumb(PhotoStore.file(dir, p.name), photoTimeLabel(p.ms), 88.dp) { viewerName = p.name }
                 }
-            },
-        ) { Text("名前と科目を編集") }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        courses = withContext(Dispatchers.IO) { RecordingStore.courses(RecordingStore.list(RecordingStore.root(context))) }
+                        showEdit = true
+                    }
+                },
+                enabled = !recordingNow,
+            ) { Text("名前と科目を編集") }
+            OutlinedButton(
+                onClick = { exportMessage = null; showExport = true },
+                enabled = !recordingNow && info.isFinished,
+            ) { Text("書き出し") }
+        }
+        exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
         // 文字起こしの操作
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -340,16 +410,18 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
         job.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
         // 言語モデルを使う機能（要約・質問・カード）と用語集
-        SummarySection(id, dir, info.course, hasTranscript = e.hasTranscript)
-        Text("質問とカード", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { sub = "ask" }) { Text("この録音に質問する") }
-            OutlinedButton(onClick = { sub = "cards" }) { Text("単語カード") }
+        if (!recordingNow && info.isFinished) {
+            SummarySection(id, dir, info.course, hasTranscript = e.hasTranscript)
+            Text("質問とカード", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { sub = "ask" }) { Text("この録音に質問する") }
+                OutlinedButton(onClick = { sub = "cards" }) { Text("単語カード") }
+            }
+            GlossarySection(
+                dir, info.course, hasTranscript = e.hasTranscript, busy = job.running || otherBusy,
+                onEdit = { sub = "glossary" }, onApplied = { reloadTick++ },
+            )
         }
-        GlossarySection(
-            dir, info.course, hasTranscript = e.hasTranscript, busy = job.running || otherBusy,
-            onEdit = { sub = "glossary" }, onApplied = { reloadTick++ },
-        )
 
         // 本文
         Text("文字起こし", style = MaterialTheme.typography.titleMedium)
@@ -379,6 +451,12 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.fillMaxWidth().clickable(enabled = player != null) { seekTo(item.ms, play = true) }.padding(vertical = 4.dp),
+                )
+                is TranscriptItem.Photo -> Text(
+                    "📷 " + TranscriptFormat.formatHms(item.ms),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.fillMaxWidth().clickable { viewerName = item.name }.padding(vertical = 4.dp),
                 )
                 is TranscriptItem.Line -> {
                     val isCurrent = item.index == currentLine
@@ -461,6 +539,83 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
       }
     }
 
+    viewerName?.let { name ->
+        val p = photos.firstOrNull { it.name == name }
+        PhotoViewer(
+            file = PhotoStore.file(dir, name),
+            title = "📷 " + photoTimeLabel(p?.ms),
+            onClose = { viewerName = null },
+            onDelete = {
+                viewerName = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { PhotoStore.remove(dir, name) }
+                    reloadTick++
+                }
+            },
+        )
+    }
+    if (showExport) {
+        AlertDialog(
+            onDismissRequest = { if (!exporting) showExport = false },
+            title = { Text("書き出し") },
+            text = {
+                Column {
+                    for (k in ExportKind.entries) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = !exporting) { exportKind = k },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = exportKind == k, onClick = { exportKind = k }, enabled = !exporting)
+                            Text(k.label)
+                        }
+                    }
+                    Text(
+                        when (exportKind) {
+                            ExportKind.MARKDOWN -> "タイトル・科目・日時・長さ、要約、時刻つきの本文、ブックマーク"
+                            ExportKind.TEXT -> "本文だけ（時刻なし）"
+                            ExportKind.WAV -> "録音した音声（16kHz モノラル）"
+                            ExportKind.ZIP -> "Markdown・音声・写真をまとめた ZIP"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (exporting) {
+                        Text("書き出し中…", style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                    }
+                    exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { saveLaunchers[exportKind]?.launch(Exporter.fileName(info, exportKind)) },
+                    enabled = !exporting,
+                ) { Text("保存先を選ぶ") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            exporting = true
+                            exportMessage = null
+                            scope.launch {
+                                try {
+                                    val file = withContext(Dispatchers.IO) { Exporter.writeToCache(context, dir, exportKind) }
+                                    context.startActivity(Exporter.shareIntent(context, file, exportKind, info.displayTitle()))
+                                    showExport = false
+                                } catch (ex: Exception) {
+                                    exportMessage = "共有に失敗: ${ex.message ?: ex.javaClass.simpleName}"
+                                } finally {
+                                    exporting = false
+                                }
+                            }
+                        },
+                        enabled = !exporting,
+                    ) { Text("共有") }
+                    TextButton(onClick = { showExport = false }, enabled = !exporting) { Text("閉じる") }
+                }
+            },
+        )
+    }
     if (showEdit && e != null) {
         EditMetaDialog(
             initialTitle = e.info.title,

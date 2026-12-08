@@ -87,6 +87,9 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onOpenSettings: () -> Unit) {
     var importing by remember { mutableStateOf(false) }
     KeepScreenOn(importing)
 
+    // 録音中のカードの「写真」ボタン用（カメラから戻ったときに受け取れるよう、画面の最上位で用意する）
+    val photoActions = rememberPhotoActions(onAdded = {}, onError = { error = it })
+
     // 文字起こしの進捗（ブロックが終わるたび）や録音の開始・終了で一覧を読み直す
     val jobKey = jobs.entries.joinToString { "${it.key}:${it.value.running}:${it.value.progress?.blockIndex}:${it.value.finishedSeq}" }
     LaunchedEffect(rec.activeId, rec.finishedSeq, jobKey, refreshTick) {
@@ -193,13 +196,20 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onOpenSettings: () -> Unit) {
 
         item {
             if (!rec.recording) {
-                Button(
-                    onClick = { requestRecording() },
-                    modifier = Modifier.fillMaxWidth().height(72.dp),
-                ) { Text("録音開始", style = MaterialTheme.typography.titleLarge) }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(
+                        onClick = { requestRecording() },
+                        // 録音を止めたあと、録音中の文字起こしの最後のブロックが終わるまでは始められない
+                        enabled = !rec.liveRunning,
+                        modifier = Modifier.fillMaxWidth().height(72.dp),
+                    ) { Text("録音開始", style = MaterialTheme.typography.titleLarge) }
+                    if (rec.liveRunning) {
+                        Text("録音中の文字起こしを仕上げています…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             } else {
                 Card(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().clickable(enabled = rec.activeId != null) { rec.activeId?.let(onOpenDetail) },
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,10 +217,18 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onOpenSettings: () -> Unit) {
                             "録音中 ${TranscriptFormat.formatDuration(rec.elapsedSec.toDouble())}　★${rec.bookmarks}",
                             style = MaterialTheme.typography.headlineSmall,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (rec.liveTail.isNotEmpty()) {
+                            // 録音しながら文字起こしできた、最後の数文
+                            Text(rec.liveTail.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+                        } else if (rec.liveRunning) {
+                            Text("文字起こしは、音声が 40 秒たまると始まります", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { RecordingService.bookmark(context) }) { Text("★ブックマーク") }
+                            rec.activeId?.let { PhotoAddButton(photoActions, it) }
                             Button(onClick = { RecordingService.stop(context) }) { Text("停止") }
                         }
+                        Text("タップすると、本文と写真を見られます", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -271,7 +289,8 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onOpenSettings: () -> Unit) {
 private fun RecordingRow(entry: RecordingEntry, recordingNow: Boolean, onClick: () -> Unit) {
     val jobs by TranscriptionJobs.states.collectAsState()
     val job = jobs[entry.id]
-    val clickable = entry.info.isFinished && !recordingNow
+    // 録音中のものも開ける（詳しい画面では本文と写真だけ見られる）
+    val clickable = entry.info.isFinished || recordingNow
     val status = when {
         recordingNow || !entry.info.isFinished -> "録音中"
         job?.running == true -> {
