@@ -59,7 +59,7 @@ fun llmUnavailableReason(): String? {
 
 /** 詳しい画面の「要約」の区画。 */
 @Composable
-fun SummarySection(id: String, dir: File, course: String, hasTranscript: Boolean) {
+fun SummarySection(id: String, dir: File, recordingKind: String, hasTranscript: Boolean) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val jobs by LlmJobs.states.collectAsState()
@@ -69,7 +69,8 @@ fun SummarySection(id: String, dir: File, course: String, hasTranscript: Boolean
     val otherBusy = jobs.any { (k, v) -> v.running && k != id } || transcribing
     val unavailable = llmUnavailableReason()
 
-    var kindName by rememberSaveable(id) { mutableStateOf(SummaryKind.defaultFor(course).name) }
+    // 録音の種類（講義／会議）に合わせた既定。種類を切り替えたら、既定も変わる
+    var kindName by rememberSaveable(id, recordingKind) { mutableStateOf(SummaryKind.defaultFor(recordingKind).name) }
     val kind = SummaryKind.valueOf(kindName)
     var saved by remember(id) { mutableStateOf("") }
     var message by remember(id) { mutableStateOf<String?>(null) }

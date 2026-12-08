@@ -412,3 +412,169 @@ JNIEXPORT jlong JNICALL Java_app_lecturetranscriber_NativeChat_nativeMemoryEstim
 }
 
 }  // extern "C"
+
+// ============================================================================
+// 話者の区別。Kotlin の NativeDiarizer から呼ぶ。
+// 区切り（pyannote）・声の特徴（TitaNet）・まとめ（クラスタリング）を、Kotlin から順に呼べる形で出している。
+// ============================================================================
+
+// CrispASR の公開ヘッダーは構造体を前方宣言だけしているので、crispasr_c_api.cpp の定義と同じ並びでここにも書く
+// （bindings の手書きミラーと同じ扱い。並びが変わったら static_assert で気づく）。
+struct crispasr_diarize_seg_abi {
+    int64_t t0_cs;
+    int64_t t1_cs;
+    int32_t speaker;  // 出力: 割り当てなしは -1
+    int32_t _pad;
+};
+struct crispasr_diarize_turn_abi {
+    int64_t t0_cs;
+    int64_t t1_cs;
+    int32_t speaker;
+    int32_t _pad;
+};
+struct crispasr_diarize_opts_abi {
+    int32_t method;  // 3 = pyannote
+    int32_t n_threads;
+    int64_t slice_t0_cs;
+    const char* pyannote_model_path;
+    const char* foxnose_embedder_path;
+    int32_t min_speakers;
+    int32_t max_speakers;
+    int32_t num_speakers;
+    int32_t _pad2;
+};
+static_assert(sizeof(void*) != 8 || sizeof(crispasr_diarize_seg_abi) == 24, "diarize seg ABI が変わっています");
+static_assert(sizeof(void*) != 8 || sizeof(crispasr_diarize_turn_abi) == 24, "diarize turn ABI が変わっています");
+static_assert(sizeof(void*) != 8 || sizeof(crispasr_diarize_opts_abi) == 48, "diarize opts ABI が変わっています");
+
+extern "C" {
+
+// 1 区間の音声（16kHz モノラル float）を、gridCs センチ秒ごとのマスに区切り、pyannote で各マスの
+// 話者番号（その区間の中だけで通じる 0〜2。無音・判定なしは -1）を返す。マスの数は ceil(区間の長さ / gridCs)。
+JNIEXPORT jintArray JNICALL Java_app_lecturetranscriber_NativeDiarizer_nativeGrid(
+    JNIEnv* env, jobject /*thiz*/, jfloatArray pcm, jlong slice_t0_cs, jint grid_cs, jstring model_path, jint n_threads) {
+    if (!pcm || grid_cs <= 0) return nullptr;
+    std::string model = to_std_string(env, model_path);
+    const jsize n = env->GetArrayLength(pcm);
+    if (n <= 0 || model.empty()) return nullptr;
+    const int64_t total_cs = (static_cast<int64_t>(n) * 100 + 15999) / 16000;
+    const int64_t cells = (total_cs + grid_cs - 1) / grid_cs;
+    std::vector<crispasr_diarize_seg_abi> segs(static_cast<size_t>(cells));
+    for (int64_t i = 0; i < cells; ++i) {
+        segs[i].t0_cs = slice_t0_cs + i * grid_cs;
+        segs[i].t1_cs = slice_t0_cs + (i + 1) * grid_cs;
+        segs[i].speaker = -1;
+        segs[i]._pad = 0;
+    }
+    jfloat* data = env->GetFloatArrayElements(pcm, nullptr);
+    if (!data) return nullptr;
+    crispasr_diarize_opts_abi opts{};
+    opts.method = 3;  // pyannote
+    opts.n_threads = n_threads > 0 ? n_threads : 1;
+    opts.slice_t0_cs = slice_t0_cs;
+    opts.pyannote_model_path = model.c_str();
+    opts.foxnose_embedder_path = nullptr;
+    int32_t n_turns = 0;
+    int rc = -1;
+    try {
+        // pyannote は区切り（turn）を返さない（FoxNose と Sortformer だけが返す）ので、マスごとの話者番号から Kotlin 側で区切りを作る
+        rc = crispasr_diarize_segments_turns_abi(data, nullptr, n, 0, segs.data(), static_cast<int32_t>(cells), &opts,
+                                                 nullptr, 0, &n_turns);
+    } catch (const std::exception& e) {
+        LOGE("diarize: %s", e.what());
+    } catch (...) {
+        LOGE("diarize: 不明な例外");
+    }
+    env->ReleaseFloatArrayElements(pcm, data, JNI_ABORT);
+    if (rc != 0) {
+        throw_runtime(env, rc == 1 ? "話者の区切りモデルを開けませんでした" : "話者の区切りに失敗しました");
+        return nullptr;
+    }
+    jintArray out = env->NewIntArray(static_cast<jsize>(cells));
+    if (!out) return nullptr;
+    std::vector<jint> labels(static_cast<size_t>(cells));
+    for (int64_t i = 0; i < cells; ++i) labels[i] = segs[i].speaker;
+    env->SetIntArrayRegion(out, 0, static_cast<jsize>(cells), labels.data());
+    return out;
+}
+
+JNIEXPORT jlong JNICALL Java_app_lecturetranscriber_NativeDiarizer_nativeEmbedderOpen(
+    JNIEnv* env, jobject /*thiz*/, jstring model_path, jint n_threads) {
+    std::string path = to_std_string(env, model_path);
+    if (path.empty()) {
+        throw_runtime(env, "声の特徴モデルのパスが空です");
+        return 0;
+    }
+    try {
+        void* e = crispasr_speaker_embedder_make_abi(path.c_str(), n_threads > 0 ? n_threads : 1, nullptr);
+        if (!e) {
+            throw_runtime(env, "声の特徴モデルを開けませんでした");
+            return 0;
+        }
+        return reinterpret_cast<jlong>(e);
+    } catch (const std::exception& e) {
+        throw_runtime(env, e.what());
+    } catch (...) {
+        throw_runtime(env, "声の特徴モデルを開く際に不明な例外が発生しました");
+    }
+    return 0;
+}
+
+JNIEXPORT jint JNICALL Java_app_lecturetranscriber_NativeDiarizer_nativeEmbedderDim(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    return handle ? crispasr_speaker_embedder_dim_abi(reinterpret_cast<void*>(handle)) : 0;
+}
+
+// 1 発話分の音声から声の特徴ベクトルを取る。短すぎるなどで取れなければ null。
+JNIEXPORT jfloatArray JNICALL Java_app_lecturetranscriber_NativeDiarizer_nativeEmbed(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jfloatArray pcm) {
+    void* e = reinterpret_cast<void*>(handle);
+    if (!e || !pcm) return nullptr;
+    const int dim = crispasr_speaker_embedder_dim_abi(e);
+    const jsize n = env->GetArrayLength(pcm);
+    if (dim <= 0 || n <= 0) return nullptr;
+    std::vector<float> vec(static_cast<size_t>(dim), 0.0f);
+    jfloat* data = env->GetFloatArrayElements(pcm, nullptr);
+    if (!data) return nullptr;
+    int ok = 0;
+    try {
+        ok = crispasr_speaker_embedder_embed_abi(e, data, n, vec.data());
+    } catch (...) {
+        ok = 0;
+    }
+    env->ReleaseFloatArrayElements(pcm, data, JNI_ABORT);
+    if (!ok) return nullptr;
+    jfloatArray out = env->NewFloatArray(dim);
+    if (!out) return nullptr;
+    env->SetFloatArrayRegion(out, 0, dim, vec.data());
+    return out;
+}
+
+JNIEXPORT void JNICALL Java_app_lecturetranscriber_NativeDiarizer_nativeEmbedderFree(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    if (handle) crispasr_speaker_embedder_free_abi(reinterpret_cast<void*>(handle));
+}
+
+// n 個の特徴（n×dim の行列）をまとめて、グループの番号を返す。人数が多すぎるときは max_speakers まで統合する。
+JNIEXPORT jintArray JNICALL Java_app_lecturetranscriber_NativeDiarizer_nativeCluster(
+    JNIEnv* env, jobject /*thiz*/, jfloatArray emb, jint n, jint dim, jfloat threshold, jint max_speakers) {
+    if (!emb || n <= 0 || dim <= 0) return nullptr;
+    if (env->GetArrayLength(emb) < static_cast<jsize>(static_cast<int64_t>(n) * dim)) return nullptr;
+    std::vector<int32_t> labels(static_cast<size_t>(n), 0);
+    jfloat* data = env->GetFloatArrayElements(emb, nullptr);
+    if (!data) return nullptr;
+    int k = -1;
+    try {
+        k = crispasr_speaker_cluster_abi(data, n, dim, threshold, max_speakers, labels.data());
+    } catch (...) {
+        k = -1;
+    }
+    env->ReleaseFloatArrayElements(emb, data, JNI_ABORT);
+    if (k < 0) return nullptr;
+    jintArray out = env->NewIntArray(n);
+    if (!out) return nullptr;
+    env->SetIntArrayRegion(out, 0, n, reinterpret_cast<const jint*>(labels.data()));
+    return out;
+}
+
+}  // extern "C"

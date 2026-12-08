@@ -6,8 +6,9 @@ enum class SummaryKind(val label: String) {
     MEETING("会議");
 
     companion object {
-        /** 既定の種類: 科目が付いていれば講義、なければ講義。 */
-        fun defaultFor(course: String): SummaryKind = LECTURE
+        /** 既定の種類: 録音の種類（[SessionInfo.kind]）が会議なら会議、それ以外は講義。 */
+        fun defaultFor(recordingKind: String): SummaryKind =
+            if (recordingKind == SessionInfo.KIND_MEETING) MEETING else LECTURE
     }
 }
 
@@ -76,6 +77,10 @@ object TranscriptText {
 object LlmPrompts {
     private const val FACTS = "本文に書かれていない事実は書かない。推測で補わない。分からない項目は「記載なし」と書く。"
 
+    /** 会議の本文に話者名が付いているときの注意（付いていなければ無視される）。 */
+    private const val SPEAKERS =
+        "本文の各行は「話者名: 発言」の形のことがある。そのときは、ToDo の担当や発言者を書くとき、この話者名をそのまま使う。"
+
     private fun withGlossary(base: String, glossary: String): String =
         if (glossary.isBlank()) base else base + "\n\n" + glossary.trim()
 
@@ -107,6 +112,7 @@ $FACTS
 （担当・期限が分かれば書く）
 ## 未決事項
 
+$SPEAKERS
 $FACTS
 """.trimIndent()
         }
@@ -129,7 +135,8 @@ $FACTS
         val system = withGlossary(
             "あなたは${what}の文字起こしから要点メモを作るアシスタントです。日本語の箇条書きで、" +
                 "要点・重要な用語とその説明・強調されたこと・課題や締め切りや連絡事項（日時はそのまま）・" +
-                "決まったことや ToDo を、漏らさず簡潔に書いてください。$FACTS",
+                "決まったことや ToDo を、漏らさず簡潔に書いてください。" +
+                (if (kind == SummaryKind.MEETING) SPEAKERS else "") + FACTS,
             glossary,
         )
         return listOf(
@@ -154,7 +161,8 @@ $FACTS
         val base = "あなたは録音された講義や会議について質問に答えるアシスタントです。" +
             "次の${kind}だけを根拠に、日本語で簡潔に答えてください。" +
             (if (isSummary) "" else "答えの根拠になった箇所の時刻を `[hh:mm:ss]` の形で添えてください。") +
-            "本文に書かれていないことは「本文からは分かりません」と答えてください。"
+            "本文に書かれていないことは「本文からは分かりません」と答えてください。" +
+            "本文の各行が「話者名: 発言」の形のときは、誰の発言かも答えに含めてください。"
         return withGlossary(base, glossary) + "\n\n---\n" + body
     }
 

@@ -25,6 +25,31 @@
             </intent-filter>
         </activity>
 
+        <!-- クイック設定の「録音」タイル。開始は、このタイルから透明な Activity を開き、そこでサービスを始める -->
+        <service
+            android:name=".RecordTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_btn_speak_now"
+            android:label="@string/tile_record"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <activity
+            android:name=".RecordTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- 録音を止めたあとの通知（科目・種類のボタン）を受け取る -->
+        <receiver
+            android:name=".RecordingMetaReceiver"
+            android:exported="false" />
+
         <service
             android:name=".RecordingService"
             android:exported="false"

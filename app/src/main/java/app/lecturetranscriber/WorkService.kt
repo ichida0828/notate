@@ -61,9 +61,9 @@ class WorkService : Service() {
         acquireWakeLock()
         if (observer == null) {
             observer = scope.launch {
-                combine(TranscriptionJobs.states, LlmJobs.states) { t, l -> t to l }.collect { (t, l) ->
-                    val now = snapshot(t, l)
-                    for ((k, w) in prev) if (k !in now) notifyDone(w, t, l)
+                combine(TranscriptionJobs.states, LlmJobs.states, DiarizeJobs.states) { t, l, d -> Triple(t, l, d) }.collect { (t, l, d) ->
+                    val now = snapshot(t, l, d)
+                    for ((k, w) in prev) if (k !in now) notifyDone(w, t, l, d)
                     prev = now
                     if (now.isEmpty()) {
                         finish()
@@ -80,6 +80,7 @@ class WorkService : Service() {
     private suspend fun snapshot(
         t: Map<String, JobState>,
         l: Map<String, LlmJobState>,
+        d: Map<String, DiarizeState>,
     ): Map<String, Work> {
         val out = LinkedHashMap<String, Work>()
         for ((id, st) in t) {
@@ -87,6 +88,10 @@ class WorkService : Service() {
             val p = st.progress
             val pct = if (p != null && p.totalSec > 0) (p.doneSec * 100 / p.totalSec).toInt().coerceIn(0, 99) else null
             out["t:$id"] = Work("t:$id", id, null, if (pct != null) "文字起こし中 $pct%" else "文字起こし中", pct, titleOf(id))
+        }
+        for ((id, st) in d) {
+            if (!st.running) continue
+            out["d:$id"] = Work("d:$id", id, null, "話者を区別中", st.percent, st.status.ifBlank { titleOf(id) })
         }
         for ((id, st) in l) {
             if (!st.running) continue
@@ -108,8 +113,16 @@ class WorkService : Service() {
     }
 
     /** 終わった処理の通知。中止したもの・質問の回答は出さない。 */
-    private fun notifyDone(w: Work, t: Map<String, JobState>, l: Map<String, LlmJobState>) {
-        val text: String? = if (w.key.startsWith("t:")) {
+    private fun notifyDone(w: Work, t: Map<String, JobState>, l: Map<String, LlmJobState>, d: Map<String, DiarizeState>) {
+        val text: String? = if (w.key.startsWith("d:")) {
+            val st = d[w.id]
+            when {
+                st == null -> null
+                st.error == "中止しました" -> null
+                st.error != null -> "話者の区別に失敗しました"
+                else -> "話者の区別が終わりました"
+            }
+        } else if (w.key.startsWith("t:")) {
             val st = t[w.id]
             when {
                 st == null -> null
@@ -154,6 +167,7 @@ class WorkService : Service() {
     private fun cancelAll() {
         for ((id, st) in TranscriptionJobs.states.value) if (st.running) TranscriptionJobs.cancel(id)
         for ((id, st) in LlmJobs.states.value) if (st.running) LlmJobs.cancel(id)
+        for ((id, st) in DiarizeJobs.states.value) if (st.running) DiarizeJobs.cancel(id)
     }
 
     // --- WakeLock ---

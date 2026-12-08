@@ -62,9 +62,26 @@ object RecordingStore {
 
     /** title・course だけを書き換える（他の欄は今の session.json のまま）。 */
     fun updateMeta(dir: File, title: String, course: String) {
-        val info = SessionStore.read(dir) ?: return
-        SessionStore.write(dir, info.copy(title = title.trim(), course = course.trim()))
+        SessionStore.update(dir) { it.copy(title = title.trim(), course = course.trim()) }
     }
+
+    /** 科目だけを書き換える（通知のボタンから）。 */
+    fun updateCourse(dir: File, course: String) {
+        SessionStore.update(dir) { it.copy(course = course.trim()) }
+    }
+
+    /** 録音の種類（講義／会議）だけを書き換える。 */
+    fun updateKind(dir: File, kind: String) {
+        SessionStore.update(dir) { it.copy(kind = SessionInfo.normalizeKind(kind)) }
+    }
+
+    /** 最近使った科目（新しい録音から順に、重複を除いて最大 [max] 件）。 */
+    fun recentCourses(list: List<RecordingEntry>, max: Int): List<String> =
+        list.sortedByDescending { it.info.startedAtMs }
+            .map { it.info.course.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(max)
 
     /** 録音フォルダを中身ごと消す。戻り値は消せたか。 */
     fun delete(dir: File): Boolean = dir.deleteRecursively()

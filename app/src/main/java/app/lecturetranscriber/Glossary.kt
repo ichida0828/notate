@@ -171,7 +171,7 @@ object GlossaryStore {
         val orig = File(dir, "transcript.orig.txt")
         if (!orig.exists()) f.copyTo(orig)
         f.writeText(replaced)
-        SessionStore.read(dir)?.let { SessionStore.write(dir, it.copy(transcriptBytes = f.length())) }
+        SessionStore.update(dir) { it.copy(transcriptBytes = f.length()) }
         return count
     }
 }

@@ -40,6 +40,8 @@ import app.lecturetranscriber.AppSettings
 import app.lecturetranscriber.BuildConfig
 import app.lecturetranscriber.CompatCheck
 import app.lecturetranscriber.CpuInfo
+import app.lecturetranscriber.DiarModels
+import app.lecturetranscriber.DiarizeJobs
 import app.lecturetranscriber.LlmEngine
 import app.lecturetranscriber.LlmJobs
 import app.lecturetranscriber.LlmModel
@@ -104,6 +106,11 @@ private fun SettingsMain(onBack: () -> Unit, onOpenGlossary: () -> Unit) {
     var llmImportProgress by remember { mutableStateOf<Float?>(null) }
     var llmError by remember { mutableStateOf<String?>(null) }
     var confirmDeleteLlm by remember { mutableStateOf(false) }
+
+    var diarStatus by remember { mutableStateOf(diarModelStatusText(context)) }
+    var diarDownloadLabel by remember { mutableStateOf<String?>(null) }
+    var diarDownloadFraction by remember { mutableStateOf<Float?>(null) }
+    var diarError by remember { mutableStateOf<String?>(null) }
 
     KeepScreenOn(busy)
     // ダウンロード・取り込み中は、処理を途中で手放さないよう戻れなくする
@@ -181,6 +188,38 @@ private fun SettingsMain(onBack: () -> Unit, onOpenGlossary: () -> Unit) {
             } finally {
                 llmDownloadFraction = null
                 llmDownloadLabel = null
+                busy = false
+            }
+        }
+    }
+
+    fun downloadDiar() {
+        busy = true
+        diarError = null
+        diarDownloadFraction = 0f
+        diarDownloadLabel = "接続中…"
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    DiarModels.download(
+                        context,
+                        onProgress = { done, total ->
+                            diarDownloadFraction = (done.toFloat() / total).coerceIn(0f, 1f)
+                            diarDownloadLabel = "%.1f / %.1f MB（%d%%）".format(done / 1048576.0, total / 1048576.0, done * 100 / total)
+                        },
+                        onVerifying = {
+                            diarDownloadFraction = null
+                            diarDownloadLabel = "サイズとハッシュを確認中…"
+                        },
+                    )
+                }
+                diarStatus = diarModelStatusText(context)
+            } catch (e: Exception) {
+                diarError = "ダウンロードに失敗: ${e.message}"
+                diarStatus = diarModelStatusText(context)
+            } finally {
+                diarDownloadFraction = null
+                diarDownloadLabel = null
                 busy = false
             }
         }
@@ -387,6 +426,27 @@ private fun SettingsMain(onBack: () -> Unit, onOpenGlossary: () -> Unit) {
         }
         Text("※ 既定は文字起こしと同じ（今は $threads）。変えると、次の要約でモデルを開き直します", style = MaterialTheme.typography.bodySmall)
         Text("※ 端末内で動かすので時間がかかります。要約の質はモデルによって変わります", style = MaterialTheme.typography.bodySmall)
+
+        Text("話者の区別モデル（${DiarModels.TOTAL_SIZE_TEXT}）", style = MaterialTheme.typography.titleMedium)
+        Text("会議の録音で、誰が話したかを区別するためのモデルです（話者の区切りと、声の特徴の 2 つ）。", style = MaterialTheme.typography.bodySmall)
+        Text(diarStatus, style = MaterialTheme.typography.bodySmall)
+        val diarExists = DiarModels.allExist(context)
+        if (!diarExists || diarDownloadLabel != null) {
+            Button(onClick = { downloadDiar() }, enabled = !busy) { Text("ダウンロード（${DiarModels.TOTAL_SIZE_TEXT}）") }
+            Text("Wi-Fi 推奨。途中で切れても、次回は続きから再開します。", style = MaterialTheme.typography.bodySmall)
+        }
+        diarDownloadLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        diarDownloadFraction?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
+        if (diarExists) {
+            OutlinedButton(onClick = { DiarModels.delete(context); diarStatus = diarModelStatusText(context) }, enabled = !busy && !DiarizeJobs.anyRunning()) {
+                Text("削除", color = MaterialTheme.colorScheme.error)
+            }
+        }
+        diarError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text(
+            "※ モデルのライセンス: 話者の区切り（pyannote segmentation 3.0）は MIT、声の特徴（NVIDIA TitaNet-Large）は CC-BY 4.0。詳しくは README に書いてあります",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         Text("用語集", style = MaterialTheme.typography.titleMedium)
         OutlinedButton(onClick = onOpenGlossary, enabled = !busy) { Text("用語集を編集") }

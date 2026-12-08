@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -63,7 +65,12 @@ import kotlinx.coroutines.withContext
 
 /** ホーム: 録音・取り込み・検索・録音一覧。 */
 @Composable
-fun HomeScreen(onOpenDetail: (String) -> Unit, onOpenSettings: () -> Unit) {
+fun HomeScreen(
+    onOpenDetail: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    startRecordingRequest: Boolean = false,
+    onStartRecordingHandled: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -142,6 +149,14 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onOpenSettings: () -> Unit) {
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             beginRecording()
+        }
+    }
+
+    // クイック設定のタイルから、権限の確認つきで録音を始めるよう頼まれたとき
+    LaunchedEffect(startRecordingRequest) {
+        if (startRecordingRequest) {
+            onStartRecordingHandled()
+            if (!RecordingState.state.value.recording && !RecordingState.state.value.liveRunning) requestRecording()
         }
     }
 
@@ -307,7 +322,20 @@ private fun RecordingRow(entry: RecordingEntry, recordingNow: Boolean, onClick: 
         ),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(entry.info.displayTitle(), style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(entry.info.displayTitle(), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
+                // 会議の録音には小さな印を付ける
+                if (entry.info.isMeeting) {
+                    Text(
+                        "会議",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier
+                            .background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             if (entry.info.course.isNotBlank()) {
                 Text(entry.info.course, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             }

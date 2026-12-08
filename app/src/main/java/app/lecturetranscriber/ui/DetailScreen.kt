@@ -36,9 +36,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -59,7 +61,15 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import app.lecturetranscriber.AppSettings
 import app.lecturetranscriber.CompatCheck
+import app.lecturetranscriber.DiarizeJobs
+import app.lecturetranscriber.DiarizeState
+import app.lecturetranscriber.SilenceDetector
+import app.lecturetranscriber.SilenceRange
+import app.lecturetranscriber.SilenceStore
+import app.lecturetranscriber.SpeakerData
+import app.lecturetranscriber.Speakers
 import app.lecturetranscriber.CpuInfo
 import app.lecturetranscriber.ExportKind
 import app.lecturetranscriber.Exporter
@@ -103,6 +113,8 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val job = jobs[id] ?: JobState()
     val llmJobs by LlmJobs.states.collectAsState()
     val llm = llmJobs[id] ?: LlmJobState()
+    val diarJobs by DiarizeJobs.states.collectAsState()
+    val diar = diarJobs[id] ?: DiarizeState()
     // 「ask」「cards」「glossary」のとき、その画面を全面に出す
     var sub by rememberSaveable(id) { mutableStateOf<String?>(null) }
 
@@ -121,6 +133,9 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     var exportKind by remember { mutableStateOf(ExportKind.MARKDOWN) }
     var exporting by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    var speakerData by remember { mutableStateOf<SpeakerData?>(null) }
+    var renameSpeaker by remember { mutableStateOf<Int?>(null) }
+    var showSpeakerCount by remember { mutableStateOf(false) }
 
     val photoActions = rememberPhotoActions(onAdded = { reloadTick++ }, onError = { message = it })
 
@@ -152,15 +167,16 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val compatError = remember { CompatCheck.errorMessage(CpuInfo.read()) }
     val modelExists = remember { ModelStore.modelFile(context).exists() }
 
-    KeepScreenOn(job.running || llm.running)
+    KeepScreenOn(job.running || llm.running || diarJobs.values.any { it.running })
 
     // ブロックが終わるたび・終わったとき・編集したときに読み直す
     // 録音中は、録音中の文字起こしのブロックが終わるたび・録音が終わったときにも読み直す
-    LaunchedEffect(id, job.finishedSeq, job.progress?.blockIndex, reloadTick, rec.liveSeq, rec.finishedSeq) {
+    LaunchedEffect(id, job.finishedSeq, job.progress?.blockIndex, reloadTick, rec.liveSeq, rec.finishedSeq, diar.finishedSeq) {
         val (info, text) = withContext(Dispatchers.IO) {
             SessionStore.read(dir) to (File(dir, RecordingStore.TRANSCRIPT).takeIf { it.isFile }?.readText() ?: "")
         }
         photos = withContext(Dispatchers.IO) { PhotoStore.list(dir) }
+        speakerData = withContext(Dispatchers.IO) { Speakers.read(dir) }
         entry = info?.let { RecordingEntry(id, dir, it, text.isNotEmpty()) }
         fileText = text
         loaded = true
@@ -170,7 +186,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     // 実行中はライブ本文、それ以外はファイルの中身
     val bodyText = if (job.running) job.liveText else fileText
     val recordingNow = rec.activeId == id
-    val otherBusy = (TranscriptionJobs.anyRunning() && !job.running) || rec.recording || rec.liveRunning || llmJobs.values.any { it.running }
+    val otherBusy = (TranscriptionJobs.anyRunning() && !job.running) || rec.recording || rec.liveRunning || llmJobs.values.any { it.running } || (diarJobs.values.any { it.running })
 
     // ---- 再生 ----
     val audioFile = remember(id) { File(dir, RecordingStore.AUDIO) }
@@ -183,6 +199,12 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     var playError by remember { mutableStateOf<String?>(null) }
+    // 無音を飛ばす（検出結果は silence.json に保存して使い回す。初回は再生を始めるときに裏で計算する）
+    var skipSilence by remember { mutableStateOf(AppSettings.skipSilence(context)) }
+    var silenceRanges by remember(id) { mutableStateOf<List<SilenceRange>?>(null) }
+    var silenceBusy by remember(id) { mutableStateOf(false) }
+    val skipNow by rememberUpdatedState(skipSilence)
+    val rangesNow by rememberUpdatedState(silenceRanges)
 
     // 画面を離れたら release する。録音中のものは開かない
     DisposableEffect(id, canPlay) {
@@ -211,17 +233,43 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
         }
     }
 
-    // 再生位置を 200ms ごとに読む
+    // 無音を飛ばす設定がオンで再生が始まったら、無音区間を用意する（保存済みならそれを読む）
+    LaunchedEffect(skipSilence, playing, canPlay) {
+        if (skipSilence && playing && canPlay && silenceRanges == null && !silenceBusy) {
+            silenceBusy = true
+            // 画面を離れても計算を続けて保存できるよう、画面の scope で動かす
+            scope.launch {
+                try {
+                    silenceRanges = withContext(Dispatchers.Default) { runCatching { SilenceStore.loadOrCompute(dir) }.getOrNull() ?: emptyList() }
+                } finally {
+                    silenceBusy = false
+                }
+            }
+        }
+    }
+
+    // 再生位置を読む。無音を飛ばすときは、区間に入ったらすぐ終わりへ飛べるよう間隔を短くする
     LaunchedEffect(player) {
         val mp = player ?: return@LaunchedEffect
+        var lastSkipAt = 0L
         while (true) {
             try {
                 positionMs = mp.currentPosition.toLong()
                 playing = mp.isPlaying
+                val ranges = rangesNow
+                if (skipNow && playing && ranges != null) {
+                    val target = SilenceDetector.skipTarget(ranges, positionMs)
+                    val now = SystemClock.elapsedRealtime()
+                    if (target != null && now - lastSkipAt > 250) {
+                        lastSkipAt = now
+                        mp.seekTo(minOf(target, maxOf(0L, durationMs)).toInt())
+                        positionMs = target
+                    }
+                }
             } catch (_: IllegalStateException) {
                 break
             }
-            delay(200)
+            delay(if (skipNow) 60 else 200)
         }
     }
 
@@ -263,6 +311,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val bookmarksMs = remember(e?.info?.bookmarks) { (e?.info?.bookmarks ?: emptyList()).map { (it * 1000).toLong() } }
     val photoMarks = remember(photos) { photos.mapNotNull { p -> p.ms?.let { PhotoMark(it, p.name) } } }
     val items = remember(lines, bookmarksMs, photoMarks) { TranscriptItems.build(lines, bookmarksMs, photoMarks) }
+    val lineSpeakers = remember(lines, speakerData) { Speakers.speakersForLines(lines, speakerData) }
     val currentLine = if (player != null && (playing || positionMs > 0)) TranscriptItems.currentLine(lines, positionMs) else -1
     val currentItem by remember(items) {
         derivedStateOf { items.indexOfFirst { it is TranscriptItem.Line && it.index == currentLine } }
@@ -318,6 +367,24 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
 
 
         if (info.course.isNotBlank()) Text("科目: ${info.course}", style = MaterialTheme.typography.titleSmall)
+        // 種類（講義／会議）。会議にすると、文字起こしのあとに話者を自動で区別する
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("種類", style = MaterialTheme.typography.titleSmall)
+            for ((kind, label) in listOf(SessionInfo.KIND_LECTURE to "講義", SessionInfo.KIND_MEETING to "会議")) {
+                FilterChip(
+                    selected = info.kind == kind,
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { RecordingStore.updateKind(dir, kind) }
+                            reloadTick++
+                            if (kind == SessionInfo.KIND_MEETING) withContext(Dispatchers.IO) { DiarizeJobs.maybeAutoStart(context, id) }
+                        }
+                    },
+                    enabled = !recordingNow,
+                    label = { Text(label) },
+                )
+            }
+        }
         Text(
             "${SessionInfo.formatDateTime(info.startedAtMs)}　長さ ${TranscriptFormat.formatDuration(if (recordingNow) rec.elapsedSec.toDouble() else info.durationSec)}",
             style = MaterialTheme.typography.bodyMedium,
@@ -411,7 +478,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
 
         // 言語モデルを使う機能（要約・質問・カード）と用語集
         if (!recordingNow && info.isFinished) {
-            SummarySection(id, dir, info.course, hasTranscript = e.hasTranscript)
+            SummarySection(id, dir, info.kind, hasTranscript = e.hasTranscript)
             Text("質問とカード", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { sub = "ask" }) { Text("この録音に質問する") }
@@ -420,6 +487,22 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
             GlossarySection(
                 dir, info.course, hasTranscript = e.hasTranscript, busy = job.running || otherBusy,
                 onEdit = { sub = "glossary" }, onApplied = { reloadTick++ },
+            )
+        }
+
+        // 話者（会議の録音だけ）
+        if (!recordingNow && info.isFinished && (info.isMeeting || speakerData != null)) {
+            DiarizeSection(
+                info = info,
+                state = diar,
+                data = speakerData,
+                hasTranscript = e.hasTranscript,
+                busy = job.running || otherBusy,
+                modelMissing = DiarizeJobs.modelMissingMessage(context),
+                onStart = { message = null; if (!DiarizeJobs.start(context, id)) message = "ほかの処理が動いています" },
+                onStartWithCount = { showSpeakerCount = true },
+                onCancel = { DiarizeJobs.cancel(id) },
+                onRename = { renameSpeaker = it },
             )
         }
 
@@ -460,6 +543,16 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                 )
                 is TranscriptItem.Line -> {
                     val isCurrent = item.index == currentLine
+                    // 話者が変わる行の前に、話者名の小さな見出し（タップで名前の付け替え）
+                    val spk = lineSpeakers?.getOrNull(item.index)
+                    if (spk != null && (item.index == 0 || lineSpeakers?.getOrNull(item.index - 1) != spk)) {
+                        Text(
+                            speakerData?.nameOf(spk) ?: Speakers.defaultName(spk),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = speakerColor(spk),
+                            modifier = Modifier.fillMaxWidth().clickable { renameSpeaker = spk }.padding(start = 4.dp, top = 10.dp, bottom = 2.dp),
+                        )
+                    }
                     Row(
                         Modifier.fillMaxWidth()
                             .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -472,7 +565,11 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.width(60.dp),
                         )
-                        Text(item.line.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Text(
+                            item.line.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -522,6 +619,25 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                 OutlinedButton(onClick = { seekTo(positionMs - 10_000) }) { Text("-10秒") }
                 Button(onClick = { togglePlay() }) { Text(if (playing) "一時停止" else "再生") }
                 OutlinedButton(onClick = { seekTo(positionMs + 10_000) }) { Text("+10秒") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switch(
+                    checked = skipSilence,
+                    onCheckedChange = {
+                        skipSilence = it
+                        AppSettings.setSkipSilence(context, it)
+                    },
+                )
+                Text("無音を飛ばす", style = MaterialTheme.typography.bodyMedium)
+                val r = silenceRanges
+                when {
+                    !skipSilence -> Unit
+                    silenceBusy -> Text("解析中…", style = MaterialTheme.typography.bodySmall)
+                    r != null -> Text(
+                        "（${r.size} か所・約 ${TranscriptFormat.formatDuration(SilenceDetector.totalSkippedMs(r) / 1000.0)} を飛ばします）",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (v in SPEEDS) {
@@ -613,6 +729,30 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                     ) { Text("共有") }
                     TextButton(onClick = { showExport = false }, enabled = !exporting) { Text("閉じる") }
                 }
+            },
+        )
+    }
+    renameSpeaker?.let { spk ->
+        RenameSpeakerDialog(
+            current = speakerData?.nameOf(spk) ?: Speakers.defaultName(spk),
+            onDismiss = { renameSpeaker = null },
+            onSave = { name ->
+                renameSpeaker = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { Speakers.rename(dir, spk, name) }
+                    reloadTick++
+                }
+            },
+        )
+    }
+    if (showSpeakerCount) {
+        SpeakerCountDialog(
+            initial = speakerData?.requestedSpeakers?.takeIf { it >= 2 } ?: speakerData?.count ?: 2,
+            onDismiss = { showSpeakerCount = false },
+            onStart = { n ->
+                showSpeakerCount = false
+                message = null
+                if (!DiarizeJobs.start(context, id, n)) message = "ほかの処理が動いています"
             },
         )
     }

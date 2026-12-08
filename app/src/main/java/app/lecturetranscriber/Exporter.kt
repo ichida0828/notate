@@ -25,7 +25,7 @@ object Exporter {
             startedAtText = SessionInfo.formatDateTime(info.startedAtMs),
             durationText = TranscriptFormat.formatDuration(info.durationSec),
             summary = summary,
-            lines = TranscriptParser.parse(transcript),
+            lines = Speakers.labelLines(TranscriptParser.parse(transcript), Speakers.read(dir)),
             bookmarksMs = info.bookmarks.map { (it * 1000).toLong() },
             photos = PhotoStore.list(dir),
             photoLinks = photoLinks,
@@ -39,7 +39,7 @@ object Exporter {
             ExportKind.MARKDOWN -> out.write(markdown(dir, info, photoLinks = false).toByteArray(Charsets.UTF_8))
             ExportKind.TEXT -> {
                 val transcript = File(dir, RecordingStore.TRANSCRIPT).takeIf { it.isFile }?.readText().orEmpty()
-                out.write(ExportFormat.plainText(TranscriptParser.parse(transcript)).toByteArray(Charsets.UTF_8))
+                out.write(ExportFormat.plainText(Speakers.labelLines(TranscriptParser.parse(transcript), Speakers.read(dir))).toByteArray(Charsets.UTF_8))
             }
             ExportKind.WAV -> File(dir, RecordingStore.AUDIO).inputStream().use { it.copyTo(out) }
             ExportKind.ZIP -> {

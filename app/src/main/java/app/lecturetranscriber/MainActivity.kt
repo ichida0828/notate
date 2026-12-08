@@ -23,6 +23,9 @@ class MainActivity : ComponentActivity() {
     /** 通知から開くよう頼まれた録音 ID（画面が受け取ったら null に戻す）。 */
     private val openRequest = mutableStateOf<String?>(null)
 
+    /** クイック設定のタイルから「録音を始めたいが権限が足りない」と頼まれた（ホームが受け取ったら false に戻す）。 */
+    private val startRecordingRequest = mutableStateOf(false)
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -30,6 +33,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun takeOpenRequest(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_START_RECORDING, false) == true) {
+            intent.removeExtra(EXTRA_START_RECORDING)
+            startRecordingRequest.value = true
+        }
         val id = intent?.getStringExtra(EXTRA_OPEN_ID) ?: return
         intent.removeExtra(EXTRA_OPEN_ID)
         openRequest.value = id
@@ -44,6 +51,14 @@ class MainActivity : ComponentActivity() {
                     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
                     var showSettings by rememberSaveable { mutableStateOf(false) }
                     val open by openRequest
+                    val startRecording by startRecordingRequest
+                    LaunchedEffect(startRecording) {
+                        // ホームの録音ボタンと同じ流れに乗せるため、ホームへ戻す
+                        if (startRecording) {
+                            detailId = null
+                            showSettings = false
+                        }
+                    }
                     LaunchedEffect(open) {
                         open?.let {
                             detailId = it
@@ -62,6 +77,8 @@ class MainActivity : ComponentActivity() {
                         else -> HomeScreen(
                             onOpenDetail = { detailId = it },
                             onOpenSettings = { showSettings = true },
+                            startRecordingRequest = startRecording,
+                            onStartRecordingHandled = { startRecordingRequest.value = false },
                         )
                     }
                 }
@@ -72,5 +89,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** 通知から録音の詳しい画面を開くときの extra。 */
         const val EXTRA_OPEN_ID = "open_id"
+
+        /** タイルから、権限の確認つきで録音を始めてほしいときの extra。 */
+        const val EXTRA_START_RECORDING = "start_recording"
     }
 }

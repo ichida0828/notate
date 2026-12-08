@@ -11,6 +11,7 @@ object AppSettings {
     private const val KEY_LLM_THREADS = "llm_threads"
     private const val KEY_LIVE = "live_transcribe"
     private const val KEY_LIVE_THREADS = "live_threads"
+    private const val KEY_SKIP_SILENCE = "skip_silence"
     private const val LANG_AUTO = "auto"
 
     /** スレッド数の既定: min(4, CPU コア数)。 */
@@ -45,6 +46,13 @@ object AppSettings {
 
     fun setLiveThreads(context: Context, n: Int) {
         prefs(context).edit().putInt(KEY_LIVE_THREADS, n.coerceIn(1, 8)).apply()
+    }
+
+    /** 再生中に無音の区間を飛ばすか（既定はオフ）。 */
+    fun skipSilence(context: Context): Boolean = prefs(context).getBoolean(KEY_SKIP_SILENCE, false)
+
+    fun setSkipSilence(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SKIP_SILENCE, on).apply()
     }
 
     /** 選んでいる要約モデル。 */

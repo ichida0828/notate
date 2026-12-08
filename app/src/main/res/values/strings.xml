@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">講義文字起こし（試作）</string>
+    <string name="tile_record">録音</string>
 </resources>

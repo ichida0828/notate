@@ -68,7 +68,7 @@ object LlmJobs {
     private fun begin(id: String, kind: LlmKind): Boolean {
         synchronized(lock) {
             // 文字起こしとは同時に動かさない（メモリの節約）
-            if (runningId != null || TranscriptionJobs.anyRunning()) return false
+            if (runningId != null || TranscriptionJobs.anyRunning() || DiarizeJobs.anyRunning()) return false
             runningId = id
             cancelRequested = false
         }
@@ -122,8 +122,10 @@ object LlmJobs {
         val dir = File(RecordingStore.root(app), id)
         val info = SessionStore.read(dir) ?: error("session.json を読めません")
         val f = File(dir, RecordingStore.TRANSCRIPT)
-        val lines = if (f.isFile) TranscriptParser.parse(f.readText()) else emptyList()
-        if (lines.isEmpty()) error("文字起こしがありません")
+        val raw = if (f.isFile) TranscriptParser.parse(f.readText()) else emptyList()
+        if (raw.isEmpty()) error("文字起こしがありません")
+        // 話者を区別してあれば、各行を「名前: 本文」にして渡す
+        val lines = Speakers.labelLines(raw, Speakers.read(dir))
         val entries = GlossaryStore.read(app, info.course)
         return Source(dir, info, lines, Glossary.promptSection(entries))
     }

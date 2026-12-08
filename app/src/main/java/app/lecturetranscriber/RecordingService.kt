@@ -143,7 +143,7 @@ class RecordingService : Service() {
                     session = session.copy(transcribedSamples = end, transcriptBytes = bytes)
                     session
                 }
-                try { SessionStore.write(dir, snapshot) } catch (_: Exception) {}
+                try { SessionStore.writeKeepingMeta(dir, snapshot) } catch (_: Exception) {}
                 val added = TranscriptParser.parse(text).map { it.text }.filter { it.isNotBlank() }
                 RecordingState.update { it.copy(liveTail = (it.liveTail + added).takeLast(LIVE_TAIL_LINES), liveSeq = it.liveSeq + 1) }
             },
@@ -217,6 +217,10 @@ class RecordingService : Service() {
                     finishedSeq = it.finishedSeq + 1, lastFinishedId = id,
                 )
             }
+            // 止めたあとの通知「科目を付けますか？」（タイルからでも、画面・通知の停止ボタンからでも同じ）
+            if (samplesWritten > 0) {
+                try { RecordedNotifier.postAskCourse(applicationContext, id) } catch (_: Exception) {}
+            }
             // 録音中の文字起こしの最後のブロックが終わるのを待つ（WAKE_LOCK はそれまで持つ）
             try { live?.join() } catch (_: InterruptedException) {}
             live = null
@@ -246,7 +250,7 @@ class RecordingService : Service() {
             )
             session
         }
-        SessionStore.write(dir, snapshot)
+        SessionStore.writeKeepingMeta(dir, snapshot)
     }
 
     private fun addBookmark() {
@@ -257,7 +261,7 @@ class RecordingService : Service() {
             session = session.copy(bookmarks = session.bookmarks + at)
             session
         }
-        try { SessionStore.write(dir, snapshot) } catch (_: Exception) {}
+        try { SessionStore.writeKeepingMeta(dir, snapshot) } catch (_: Exception) {}
         RecordingState.update { it.copy(bookmarks = snapshot.bookmarks.size) }
         notifyProgress(samplesWritten / AudioUtils.SAMPLE_RATE, snapshot.bookmarks.size)
     }

@@ -51,13 +51,13 @@ object LongTranscriber {
             val keepBytes = if (start == 0L) 0L else info.transcriptBytes
             truncate(transcript, keepBytes)
             if (start == 0L) {
-                info = info.copy(transcribedSamples = 0, transcriptBytes = 0, transcribed = false)
-                SessionStore.write(dir, info)
+                // 最初からやり直すので、前の話者の区別も消す（終わったあと、会議なら自動でやり直す）
+                Speakers.delete(dir)
+                info = SessionStore.update(dir) { it.copy(transcribedSamples = 0, transcriptBytes = 0, transcribed = false) } ?: info
             }
             // 録音中の文字起こしが最後まで済ませていた場合は、ここで済みにする
             if (start >= total && !info.transcribed) {
-                info = info.copy(transcribed = true)
-                SessionStore.write(dir, info)
+                info = SessionStore.update(dir) { it.copy(transcribed = true) } ?: info
             }
             if (transcript.isFile && transcript.length() > 0) onText(transcript.readText())
 
@@ -78,12 +78,11 @@ object LongTranscriber {
 
                 val text = TranscriptFormat.lines(TranscriptFormat.shift(SentenceSplitter.split(out.segments), start * 1000 / rate))
                 appendSynced(transcript, text)
-                info = info.copy(
-                    transcribedSamples = end,
-                    transcriptBytes = transcript.length(),
-                    transcribed = end >= total,
-                )
-                SessionStore.write(dir, info)
+                // 通知のボタンなどが科目・種類を書いているかもしれないので、読み直してから進み具合だけ変える
+                val bytes = transcript.length()
+                info = SessionStore.update(dir) {
+                    it.copy(transcribedSamples = end, transcriptBytes = bytes, transcribed = end >= total)
+                } ?: info
 
                 start = end
                 blockIndex++
