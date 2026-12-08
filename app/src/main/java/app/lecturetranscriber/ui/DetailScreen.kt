@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import app.lecturetranscriber.CompatCheck
 import app.lecturetranscriber.CpuInfo
 import app.lecturetranscriber.JobState
+import app.lecturetranscriber.LlmJobState
+import app.lecturetranscriber.LlmJobs
 import app.lecturetranscriber.ModelStore
 import app.lecturetranscriber.RecordingEntry
 import app.lecturetranscriber.RecordingState
@@ -88,6 +91,10 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val rec by RecordingState.state.collectAsState()
     val jobs by TranscriptionJobs.states.collectAsState()
     val job = jobs[id] ?: JobState()
+    val llmJobs by LlmJobs.states.collectAsState()
+    val llm = llmJobs[id] ?: LlmJobState()
+    // 「ask」「cards」「glossary」のとき、その画面を全面に出す
+    var sub by rememberSaveable(id) { mutableStateOf<String?>(null) }
 
     val dir = remember(id) { File(RecordingStore.root(context), id) }
     var entry by remember { mutableStateOf<RecordingEntry?>(null) }
@@ -102,7 +109,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val compatError = remember { CompatCheck.errorMessage(CpuInfo.read()) }
     val modelExists = remember { ModelStore.modelFile(context).exists() }
 
-    KeepScreenOn(job.running)
+    KeepScreenOn(job.running || llm.running)
 
     // ブロックが終わるたび・終わったとき・編集したときに読み直す
     LaunchedEffect(id, job.finishedSeq, job.progress?.blockIndex, reloadTick) {
@@ -118,7 +125,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     // 実行中はライブ本文、それ以外はファイルの中身
     val bodyText = if (job.running) job.liveText else fileText
     val recordingNow = rec.activeId == id
-    val otherBusy = (TranscriptionJobs.anyRunning() && !job.running) || rec.recording
+    val otherBusy = (TranscriptionJobs.anyRunning() && !job.running) || rec.recording || llmJobs.values.any { it.running }
 
     // ---- 再生 ----
     val audioFile = remember(id) { File(dir, RecordingStore.AUDIO) }
@@ -248,6 +255,12 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     }
     val info = e.info
 
+    when (sub) {
+        "ask" -> { AskScreen(id, hasTranscript = e.hasTranscript, onBack = { sub = null }); return }
+        "cards" -> { CardsScreen(id, dir, hasTranscript = e.hasTranscript, onBack = { sub = null }); return }
+        "glossary" -> { GlossaryScreen(info.course, onBack = { sub = null; reloadTick++ }); return }
+    }
+
     Column(Modifier.systemBarsPadding().fillMaxSize()) {
       LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp)) {
         item {
@@ -325,6 +338,18 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
         }
         job.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         job.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+        // 言語モデルを使う機能（要約・質問・カード）と用語集
+        SummarySection(id, dir, info.course, hasTranscript = e.hasTranscript)
+        Text("質問とカード", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { sub = "ask" }) { Text("この録音に質問する") }
+            OutlinedButton(onClick = { sub = "cards" }) { Text("単語カード") }
+        }
+        GlossarySection(
+            dir, info.course, hasTranscript = e.hasTranscript, busy = job.running || otherBusy,
+            onEdit = { sub = "glossary" }, onApplied = { reloadTick++ },
+        )
 
         // 本文
         Text("文字起こし", style = MaterialTheme.typography.titleMedium)

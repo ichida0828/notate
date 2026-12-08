@@ -5,7 +5,11 @@
 #include <string>
 #include <vector>
 
+#include "crispasr_chat.h"
 #include "crispasr_session.h"
+
+#include <atomic>
+#include <cstdio>
 
 #define LOG_TAG "transcriber_jni"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -172,6 +176,238 @@ JNIEXPORT void JNICALL Java_app_lecturetranscriber_NativeTranscriber_nativeClose
     if (s) {
         // crispasr_session_close の宣言があるか確認済みの前提（無ければビルドエラーで気づく）
         crispasr_session_close(s);
+    }
+}
+
+}  // extern "C"
+
+// ============================================================================
+// 会話（要約などに使う言語モデル）。Kotlin の NativeChat から呼ぶ。
+// ============================================================================
+namespace {
+
+struct ChatHandle {
+    crispasr_chat_session_t session = nullptr;
+    std::atomic<bool> abort{false};
+};
+
+bool chat_abort_cb(void* user) {
+    // true なら続行、false なら中止
+    return !static_cast<ChatHandle*>(user)->abort.load();
+}
+
+// 文字列配列 [role, content, role, content, ...] を取り出す
+struct ChatMessages {
+    std::vector<std::string> store;
+    std::vector<crispasr_chat_message> msgs;
+};
+
+bool read_messages(JNIEnv* env, jobjectArray arr, ChatMessages& out) {
+    if (!arr) return false;
+    const jsize n = env->GetArrayLength(arr);
+    if (n % 2 != 0) return false;
+    out.store.reserve(static_cast<size_t>(n));
+    for (jsize i = 0; i < n; ++i) {
+        auto s = reinterpret_cast<jstring>(env->GetObjectArrayElement(arr, i));
+        out.store.push_back(to_std_string(env, s));
+        if (s) env->DeleteLocalRef(s);
+    }
+    for (jsize i = 0; i < n; i += 2) {
+        out.msgs.push_back({out.store[static_cast<size_t>(i)].c_str(), out.store[static_cast<size_t>(i) + 1].c_str()});
+    }
+    return true;
+}
+
+// 末尾の「途中で切れた UTF-8」を除いた、送ってよい長さ
+size_t complete_utf8_prefix(const std::string& s) {
+    size_t n = s.size();
+    // 末尾から最大 3 バイトさかのぼって、先頭バイトを探す
+    for (size_t back = 1; back <= 3 && back <= n; ++back) {
+        const unsigned char c = static_cast<unsigned char>(s[n - back]);
+        if ((c & 0xC0) == 0x80) continue;  // 継続バイト
+        size_t need = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+        return back >= need ? n : n - back;
+    }
+    return n;
+}
+
+struct TokenCtx {
+    JNIEnv* env;
+    jobject cb;
+    jmethodID mid;
+    ChatHandle* h;
+    std::string pending;
+};
+
+void emit(TokenCtx* c, const std::string& text) {
+    if (text.empty()) return;
+    jstring js = c->env->NewStringUTF(sanitize_utf8(text).c_str());
+    if (!js) return;
+    c->env->CallVoidMethod(c->cb, c->mid, js);
+    c->env->DeleteLocalRef(js);
+    if (c->env->ExceptionCheck()) c->h->abort.store(true);  // Kotlin 側の例外で止める（例外は残して戻る）
+}
+
+void on_token(const char* chunk, void* user) {
+    auto* c = static_cast<TokenCtx*>(user);
+    if (!chunk || c->env->ExceptionCheck()) return;
+    c->pending.append(chunk);
+    const size_t k = complete_utf8_prefix(c->pending);
+    if (k == 0) return;
+    std::string out = c->pending.substr(0, k);
+    c->pending.erase(0, k);
+    emit(c, out);
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jlong JNICALL Java_app_lecturetranscriber_NativeChat_nativeOpen(
+    JNIEnv* env, jobject /*thiz*/, jstring model_path, jint n_threads, jint n_ctx) {
+    std::string path = to_std_string(env, model_path);
+    if (path.empty()) {
+        throw_runtime(env, "モデルのパスが空です");
+        return 0;
+    }
+    try {
+        crispasr_chat_open_params p;
+        crispasr_chat_open_params_default(&p);
+        p.n_threads = n_threads > 0 ? n_threads : 1;
+        p.n_threads_batch = p.n_threads;
+        p.n_ctx = n_ctx > 0 ? n_ctx : 0;
+        p.n_gpu_layers = 0;  // Android では CPU のみ
+        crispasr_chat_error err{};
+        crispasr_chat_session_t s = crispasr_chat_open(path.c_str(), &p, &err);
+        if (!s) {
+            std::string m = std::string("言語モデルを開けませんでした: ") + err.message;
+            throw_runtime(env, m.c_str());
+            return 0;
+        }
+        auto* h = new ChatHandle();
+        h->session = s;
+        crispasr_chat_set_abort_callback(s, chat_abort_cb, h);
+        return reinterpret_cast<jlong>(h);
+    } catch (const std::exception& e) {
+        LOGE("chat open: %s", e.what());
+        throw_runtime(env, e.what());
+    } catch (...) {
+        throw_runtime(env, "言語モデルを開く際に不明な例外が発生しました");
+    }
+    return 0;
+}
+
+JNIEXPORT jint JNICALL Java_app_lecturetranscriber_NativeChat_nativeNCtx(JNIEnv*, jobject, jlong handle) {
+    auto* h = reinterpret_cast<ChatHandle*>(handle);
+    return h ? crispasr_chat_n_ctx(h->session) : 0;
+}
+
+// 戻り値: 0 = 完了、40 = 中止。失敗時は RuntimeException。
+JNIEXPORT jint JNICALL Java_app_lecturetranscriber_NativeChat_nativeGenerate(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jobjectArray messages, jint max_tokens, jfloat temperature,
+    jobject callback) {
+    auto* h = reinterpret_cast<ChatHandle*>(handle);
+    if (!h) {
+        throw_runtime(env, "言語モデルが開かれていません");
+        return -1;
+    }
+    ChatMessages cm;
+    if (!read_messages(env, messages, cm)) {
+        throw_runtime(env, "メッセージの形式が不正です");
+        return -1;
+    }
+    jclass cls = env->GetObjectClass(callback);
+    jmethodID mid = env->GetMethodID(cls, "onToken", "(Ljava/lang/String;)V");
+    env->DeleteLocalRef(cls);
+    if (!mid) {
+        throw_runtime(env, "コールバックが不正です");
+        return -1;
+    }
+    crispasr_chat_generate_params gp;
+    crispasr_chat_generate_params_default(&gp);
+    gp.max_tokens = max_tokens > 0 ? max_tokens : 256;
+    gp.temperature = temperature;
+    gp.repeat_penalty = 1.05f;
+    h->abort.store(false);
+    TokenCtx ctx{env, callback, mid, h, std::string()};
+    crispasr_chat_error err{};
+    int32_t rc = -1;
+    try {
+        rc = crispasr_chat_generate_stream(h->session, cm.msgs.data(), cm.msgs.size(), &gp, on_token, &ctx, &err);
+    } catch (const std::exception& e) {
+        LOGE("chat generate: %s", e.what());
+        snprintf(err.message, sizeof(err.message), "%s", e.what());
+    } catch (...) {
+        snprintf(err.message, sizeof(err.message), "不明な例外");
+    }
+    // 残りのバイトを送る（不正な列は '?' に置き換わる）
+    if (!ctx.pending.empty() && !env->ExceptionCheck()) emit(&ctx, ctx.pending);
+    if (env->ExceptionCheck()) return -1;  // Kotlin 側の例外をそのまま伝える
+    if (rc == 0) return 0;
+    if (rc == CRISPASR_CHAT_ERR_ABORTED || err.code == CRISPASR_CHAT_ERR_ABORTED) return CRISPASR_CHAT_ERR_ABORTED;
+    std::string m = std::string("生成に失敗しました: ") + err.message;
+    throw_runtime(env, m.c_str());
+    return -1;
+}
+
+// 別スレッドから呼べる（セッションのロックを取らない）
+JNIEXPORT void JNICALL Java_app_lecturetranscriber_NativeChat_nativeAbort(JNIEnv*, jobject, jlong handle) {
+    auto* h = reinterpret_cast<ChatHandle*>(handle);
+    if (h) h->abort.store(true);
+}
+
+JNIEXPORT jint JNICALL Java_app_lecturetranscriber_NativeChat_nativeCountTokens(
+    JNIEnv* env, jobject, jlong handle, jobjectArray messages) {
+    auto* h = reinterpret_cast<ChatHandle*>(handle);
+    if (!h) {
+        throw_runtime(env, "言語モデルが開かれていません");
+        return -1;
+    }
+    ChatMessages cm;
+    if (!read_messages(env, messages, cm)) {
+        throw_runtime(env, "メッセージの形式が不正です");
+        return -1;
+    }
+    crispasr_chat_error err{};
+    int32_t n = crispasr_chat_count_tokens(h->session, cm.msgs.data(), cm.msgs.size(), &err);
+    if (n < 0) {
+        std::string m = std::string("トークン数を数えられませんでした: ") + err.message;
+        throw_runtime(env, m.c_str());
+    }
+    return n;
+}
+
+JNIEXPORT void JNICALL Java_app_lecturetranscriber_NativeChat_nativeReset(JNIEnv* env, jobject, jlong handle) {
+    auto* h = reinterpret_cast<ChatHandle*>(handle);
+    if (!h) return;
+    crispasr_chat_error err{};
+    if (crispasr_chat_reset(h->session, &err) != 0) {
+        std::string m = std::string("リセットに失敗しました: ") + err.message;
+        throw_runtime(env, m.c_str());
+    }
+}
+
+JNIEXPORT void JNICALL Java_app_lecturetranscriber_NativeChat_nativeClose(JNIEnv*, jobject, jlong handle) {
+    auto* h = reinterpret_cast<ChatHandle*>(handle);
+    if (!h) return;
+    h->abort.store(true);
+    crispasr_chat_close(h->session);
+    delete h;
+}
+
+// モデルを読み込まずにメモリ使用量を見積もる（使えなければ 0）。上限寄りの見積もり。
+JNIEXPORT jlong JNICALL Java_app_lecturetranscriber_NativeChat_nativeMemoryEstimate(
+    JNIEnv* env, jclass, jstring model_path, jint n_ctx) {
+    std::string path = to_std_string(env, model_path);
+    if (path.empty()) return 0;
+    try {
+        crispasr_chat_open_params p;
+        crispasr_chat_open_params_default(&p);
+        p.n_ctx = n_ctx;
+        crispasr_chat_error err{};
+        return static_cast<jlong>(crispasr_chat_memory_estimate(path.c_str(), &p, &err));
+    } catch (...) {
+        return 0;
     }
 }
 

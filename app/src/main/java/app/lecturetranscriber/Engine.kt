@@ -39,8 +39,22 @@ object Engine {
     }
 
     /** 長い録音のブロック用。測定ログは書かず、セグメントだけ返す。 */
-    @Synchronized
     fun runBlock(context: Context, pcm: FloatArray, language: String?, threads: Int): BlockOutput {
+        // 言語モデルとはメモリ節約のため同時に開かない（先に閉じる。ロックの入れ子を避けるため同期の外で）
+        LlmEngine.close()
+        return runBlockLocked(context, pcm, language, threads)
+    }
+
+    /** 開いている文字起こしモデルを閉じる（言語モデルを開く前に呼ぶ）。 */
+    @Synchronized
+    fun close() {
+        transcriber?.close()
+        transcriber = null
+        openedThreads = 0
+    }
+
+    @Synchronized
+    private fun runBlockLocked(context: Context, pcm: FloatArray, language: String?, threads: Int): BlockOutput {
         val (t, loadSec) = ensureOpen(context, threads)
         val start = SystemClock.elapsedRealtimeNanos()
         val segments = t.transcribe(pcm, language)

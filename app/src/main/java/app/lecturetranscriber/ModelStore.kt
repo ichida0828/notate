@@ -19,10 +19,13 @@ object ModelStore {
     }
 
     /** SAF で選んだファイルをモデルの置き場所へコピーする。onProgress は 0.0〜1.0（サイズ不明なら -1）。 */
-    fun importFrom(context: Context, uri: Uri, onProgress: (Float) -> Unit) {
-        val dest = modelFile(context)
+    fun importFrom(context: Context, uri: Uri, onProgress: (Float) -> Unit) =
+        importTo(context, uri, modelFile(context), onProgress)
+
+    /** SAF で選んだファイルを [dest] へコピーする（一時ファイル .part 経由）。 */
+    fun importTo(context: Context, uri: Uri, dest: File, onProgress: (Float) -> Unit) {
         dest.parentFile?.mkdirs()
-        val tmp = File(dest.parentFile, "$FILE_NAME.part")
+        val tmp = File(dest.parentFile, "${dest.name}.part")
         val total = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
         val input = context.contentResolver.openInputStream(uri) ?: error("ファイルを開けません")
         input.use { ins ->

@@ -15,7 +15,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +39,11 @@ import app.lecturetranscriber.AppSettings
 import app.lecturetranscriber.BuildConfig
 import app.lecturetranscriber.CompatCheck
 import app.lecturetranscriber.CpuInfo
+import app.lecturetranscriber.LlmEngine
+import app.lecturetranscriber.LlmJobs
+import app.lecturetranscriber.LlmModel
+import app.lecturetranscriber.LlmModels
+import app.lecturetranscriber.LlmStore
 import app.lecturetranscriber.ModelDownloader
 import app.lecturetranscriber.ModelStore
 import kotlinx.coroutines.Dispatchers
@@ -49,9 +56,25 @@ private fun modelStatusText(context: android.content.Context): String {
     else "モデル: なし\n置き場所: ${f.absolutePath}"
 }
 
-/** 設定: モデル・言語とスレッド数・情報。 */
+private fun llmStatusText(context: android.content.Context, model: LlmModel): String {
+    val f = LlmStore.file(context, model)
+    return if (f.isFile) "状態: あり（%.1f MB）\n%s".format(f.length() / 1048576.0, f.absolutePath)
+    else "状態: なし\n置き場所: ${f.absolutePath}"
+}
+
+/** 設定: モデル・言語とスレッド数・要約モデル・情報。 */
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
+    var showGlossary by remember { mutableStateOf(false) }
+    if (showGlossary) {
+        GlossaryScreen(initialCourse = "", onBack = { showGlossary = false })
+        return
+    }
+    SettingsMain(onBack = onBack, onOpenGlossary = { showGlossary = true })
+}
+
+@Composable
+private fun SettingsMain(onBack: () -> Unit, onOpenGlossary: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -68,6 +91,16 @@ fun SettingsScreen(onBack: () -> Unit) {
 
     var language by remember { mutableStateOf(AppSettings.language(context)) }
     var threads by remember { mutableStateOf(AppSettings.threads(context)) }
+
+    var llmModel by remember { mutableStateOf(AppSettings.llmModel(context)) }
+    var llmThreads by remember { mutableStateOf(AppSettings.llmThreads(context)) }
+    var llmStatus by remember { mutableStateOf(llmStatusText(context, llmModel)) }
+    var llmDownloadLabel by remember { mutableStateOf<String?>(null) }
+    var llmDownloadFraction by remember { mutableStateOf<Float?>(null) }
+    var llmImporting by remember { mutableStateOf(false) }
+    var llmImportProgress by remember { mutableStateOf<Float?>(null) }
+    var llmError by remember { mutableStateOf<String?>(null) }
+    var confirmDeleteLlm by remember { mutableStateOf(false) }
 
     KeepScreenOn(busy)
     // ダウンロード・取り込み中は、処理を途中で手放さないよう戻れなくする
@@ -88,6 +121,63 @@ fun SettingsScreen(onBack: () -> Unit) {
             } finally {
                 importProgress = null
                 importing = false
+                busy = false
+            }
+        }
+    }
+
+    val llmPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val model = llmModel
+        busy = true
+        llmImporting = true
+        llmImportProgress = 0f
+        llmError = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    LlmEngine.close()
+                    LlmStore.importFrom(context, model, uri) { p -> llmImportProgress = p }
+                }
+                llmStatus = llmStatusText(context, model)
+            } catch (e: Exception) {
+                llmError = "取り込みに失敗: ${e.message}"
+            } finally {
+                llmImportProgress = null
+                llmImporting = false
+                busy = false
+            }
+        }
+    }
+
+    fun downloadLlm() {
+        val model = llmModel
+        busy = true
+        llmError = null
+        llmDownloadFraction = 0f
+        llmDownloadLabel = "接続中…"
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    LlmEngine.close()
+                    LlmStore.download(
+                        context, model,
+                        onProgress = { done, total ->
+                            llmDownloadFraction = (done.toFloat() / total).coerceIn(0f, 1f)
+                            llmDownloadLabel = "%.1f / %.1f MB（%d%%）".format(done / 1048576.0, total / 1048576.0, done * 100 / total)
+                        },
+                        onVerifying = {
+                            llmDownloadFraction = null
+                            llmDownloadLabel = "サイズとハッシュを確認中…"
+                        },
+                    )
+                }
+                llmStatus = llmStatusText(context, model)
+            } catch (e: Exception) {
+                llmError = "ダウンロードに失敗: ${e.message}"
+            } finally {
+                llmDownloadFraction = null
+                llmDownloadLabel = null
                 busy = false
             }
         }
@@ -125,6 +215,23 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 
     val modelExists = ModelStore.modelFile(context).exists()
+
+    if (confirmDeleteLlm) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteLlm = false },
+            title = { Text("${llmModel.label} を削除しますか") },
+            text = { Text("端末内のモデルファイルを消します。また使うときは、ダウンロードか取り込みをやり直します。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteLlm = false
+                    LlmEngine.close()
+                    LlmStore.delete(context, llmModel)
+                    llmStatus = llmStatusText(context, llmModel)
+                }) { Text("削除") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteLlm = false }) { Text("やめる") } },
+        )
+    }
 
     Column(
         Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -190,7 +297,66 @@ fun SettingsScreen(onBack: () -> Unit) {
         Text("ビルド: v${BuildConfig.VERSION_NAME} / ${BuildConfig.GGML_ARM_ARCH}", style = MaterialTheme.typography.bodySmall)
         compatError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleSmall) }
 
-        Text("要約モデル（準備中）", style = MaterialTheme.typography.titleMedium)
+        Text("要約モデル", style = MaterialTheme.typography.titleMedium)
+        Text("要約・質問・単語カードに使う、端末内で動く言語モデルです。", style = MaterialTheme.typography.bodySmall)
+        LlmModels.ALL.forEach { m ->
+            FilterChip(
+                selected = llmModel.id == m.id,
+                onClick = {
+                    llmModel = m
+                    AppSettings.setLlmModel(context, m)
+                    llmStatus = llmStatusText(context, m)
+                    llmError = null
+                },
+                enabled = !busy && !LlmJobs.anyRunning(),
+                label = { Text(m.label) },
+            )
+        }
+        Text(llmStatus, style = MaterialTheme.typography.bodySmall)
+        val llmExists = LlmStore.exists(context, llmModel)
+        if (!llmExists || llmDownloadLabel != null) {
+            Button(onClick = { downloadLlm() }, enabled = !busy) { Text("ダウンロード（${llmModel.sizeText()}）") }
+            Text(
+                "Wi-Fi 推奨（モバイル通信だと ${llmModel.sizeText()} の通信量がかかります）。途中で切れても、次回は続きから再開します。",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        llmDownloadLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        llmDownloadFraction?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { llmPicker.launch(arrayOf("*/*")) }, enabled = !busy) { Text("取り込む（.gguf）") }
+            if (llmExists) {
+                OutlinedButton(onClick = { confirmDeleteLlm = true }, enabled = !busy && !LlmJobs.anyRunning()) {
+                    Text("削除", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        if (llmImporting) {
+            llmImportProgress?.let {
+                if (it >= 0f) LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(Modifier.fillMaxWidth())
+            } ?: LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        llmError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+        Text("要約モデルのスレッド数", style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (1..8).forEach { n ->
+                FilterChip(
+                    selected = llmThreads == n,
+                    onClick = {
+                        llmThreads = n
+                        AppSettings.setLlmThreads(context, n)
+                    },
+                    label = { Text("$n") },
+                )
+            }
+        }
+        Text("※ 既定は文字起こしと同じ（今は $threads）。変えると、次の要約でモデルを開き直します", style = MaterialTheme.typography.bodySmall)
+        Text("※ 端末内で動かすので時間がかかります。要約の質はモデルによって変わります", style = MaterialTheme.typography.bodySmall)
+
+        Text("用語集", style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onClick = onOpenGlossary, enabled = !busy) { Text("用語集を編集") }
         Text("", Modifier.padding(16.dp))
     }
 }

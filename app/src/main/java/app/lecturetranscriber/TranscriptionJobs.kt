@@ -53,7 +53,7 @@ object TranscriptionJobs {
     fun start(context: Context, id: String): Boolean {
         val app = context.applicationContext
         synchronized(lock) {
-            if (runningId != null || RecordingState.state.value.recording) return false
+            if (runningId != null || RecordingState.state.value.recording || LlmJobs.anyRunning()) return false
             runningId = id
             cancelRequested = false
         }
