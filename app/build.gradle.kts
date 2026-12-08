@@ -28,8 +28,8 @@ android {
         applicationId = "app.lecturetranscriber"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0$isaSuffix"
+        versionCode = 2
+        versionName = "0.2.0$isaSuffix"
         buildConfigField("String", "GGML_ARM_ARCH", "\"$ggmlArmArch\"")
         resourceConfigurations += listOf("ja", "en")
 
@@ -91,4 +91,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Android の org.json はユニットテストでは空実装なので、実物を足す
+    testImplementation("org.json:json:20240303")
 }

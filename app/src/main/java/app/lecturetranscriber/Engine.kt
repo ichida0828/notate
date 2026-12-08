@@ -12,14 +12,15 @@ object Engine {
     private var transcriber: NativeTranscriber? = null
     private var openedThreads = 0
 
-    /** 重い処理。Dispatchers.Default などのバックグラウンドから呼ぶこと。 */
-    @Synchronized
-    fun run(context: Context, pcm: FloatArray, language: String?, threads: Int): BenchResult {
+    /** 1 ブロック分の結果。 */
+    class BlockOutput(val segments: List<Segment>, val loadSec: Double, val transcribeSec: Double, val backend: String)
+
+    /** モデルを開く（開いていれば使い回す）。返り値は (文字起こし器, 今回の読み込み秒)。 */
+    private fun ensureOpen(context: Context, threads: Int): Pair<NativeTranscriber, Double> {
         val model = ModelStore.modelFile(context)
         if (!model.exists()) error("モデルがありません: ${model.absolutePath}")
         // ネイティブライブラリ（NativeTranscriber）を読み込む前に命令セットの互換を確かめる（SIGILL 防止）
-        val cpu = CpuInfo.read()
-        CompatCheck.errorMessage(cpu)?.let { error(it) }
+        CompatCheck.errorMessage(CpuInfo.read())?.let { error(it) }
 
         var loadSec = 0.0
         var t = transcriber
@@ -38,6 +39,24 @@ object Engine {
             openedThreads = threads
             t = n
         }
+        return t to loadSec
+    }
+
+    /** 長い録音のブロック用。測定ログは書かず、セグメントだけ返す。 */
+    @Synchronized
+    fun runBlock(context: Context, pcm: FloatArray, language: String?, threads: Int): BlockOutput {
+        val (t, loadSec) = ensureOpen(context, threads)
+        val start = SystemClock.elapsedRealtimeNanos()
+        val segments = t.transcribe(pcm, language)
+        val sec = (SystemClock.elapsedRealtimeNanos() - start) / 1e9
+        return BlockOutput(segments, loadSec, sec, t.backendName())
+    }
+
+    /** 重い処理。Dispatchers.Default などのバックグラウンドから呼ぶこと。 */
+    @Synchronized
+    fun run(context: Context, pcm: FloatArray, language: String?, threads: Int): BenchResult {
+        val cpu = CpuInfo.read()
+        val (t, loadSec) = ensureOpen(context, threads)
 
         val start = SystemClock.elapsedRealtimeNanos()
         val segments = t.transcribe(pcm, language)
