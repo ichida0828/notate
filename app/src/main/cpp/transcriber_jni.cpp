@@ -31,6 +31,29 @@ std::string to_std_string(JNIEnv* env, jstring s) {
     return out;
 }
 
+// 不正な UTF-8 のバイトを '?' に置き換える（NewStringUTF に不正な列を渡さないため）
+std::string sanitize_utf8(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    size_t i = 0;
+    while (i < in.size()) {
+        const unsigned char c = static_cast<unsigned char>(in[i]);
+        size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 0;
+        bool ok = len > 0 && i + len <= in.size();
+        for (size_t k = 1; ok && k < len; ++k) {
+            if ((static_cast<unsigned char>(in[i + k]) & 0xC0) != 0x80) ok = false;
+        }
+        if (ok) {
+            out.append(in, i, len);
+            i += len;
+        } else {
+            out.push_back('?');
+            ++i;
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 extern "C" {
@@ -66,7 +89,9 @@ JNIEXPORT jstring JNICALL Java_app_lecturetranscriber_NativeTranscriber_nativeBa
     return env->NewStringUTF(name ? name : "");
 }
 
-// 戻り値は文字列配列で、3 要素ずつ（テキスト, 開始ミリ秒, 終了ミリ秒）の並び。
+// 戻り値は文字列配列で、セグメントごとに次の並びを続ける。
+//   テキスト, 開始ミリ秒, 終了ミリ秒, 単語数 n, （単語のテキスト, 開始ミリ秒, 終了ミリ秒）× n
+// 単語の時刻が負（時刻なし）のときは -1 のまま返す。単語のテキストは前後の空白や区切り記号も含めてそのまま。
 JNIEXPORT jobjectArray JNICALL Java_app_lecturetranscriber_NativeTranscriber_nativeTranscribe(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jfloatArray pcm, jstring language) {
     auto* s = reinterpret_cast<crispasr_session*>(handle);
@@ -85,8 +110,7 @@ JNIEXPORT jobjectArray JNICALL Java_app_lecturetranscriber_NativeTranscriber_nat
     }
     std::string lang = to_std_string(env, language);
 
-    std::vector<std::string> texts;
-    std::vector<long long> t0s, t1s;
+    std::vector<std::string> flat;
     {
         jfloat* samples = env->GetFloatArrayElements(pcm, nullptr);
         if (!samples) {
@@ -110,29 +134,34 @@ JNIEXPORT jobjectArray JNICALL Java_app_lecturetranscriber_NativeTranscriber_nat
         const int ns = crispasr_session_result_n_segments(r);
         for (int i = 0; i < ns; ++i) {
             const char* t = crispasr_session_result_segment_text(r, i);
-            texts.emplace_back(t ? t : "");
+            flat.emplace_back(t ? t : "");
             // CrispASR の時刻は 10ms 単位（センチ秒）
-            t0s.push_back(static_cast<long long>(crispasr_session_result_segment_t0(r, i)) * 10);
-            t1s.push_back(static_cast<long long>(crispasr_session_result_segment_t1(r, i)) * 10);
+            flat.push_back(std::to_string(static_cast<long long>(crispasr_session_result_segment_t0(r, i)) * 10));
+            flat.push_back(std::to_string(static_cast<long long>(crispasr_session_result_segment_t1(r, i)) * 10));
+            int nw = crispasr_session_result_n_words(r, i);
+            if (nw < 0) nw = 0;
+            flat.push_back(std::to_string(nw));
+            for (int j = 0; j < nw; ++j) {
+                const char* wt = crispasr_session_result_word_text(r, i, j);
+                flat.emplace_back(wt ? wt : "");
+                const long long w0 = static_cast<long long>(crispasr_session_result_word_t0(r, i, j));
+                const long long w1 = static_cast<long long>(crispasr_session_result_word_t1(r, i, j));
+                flat.push_back(std::to_string(w0 < 0 ? -1LL : w0 * 10));
+                flat.push_back(std::to_string(w1 < 0 ? -1LL : w1 * 10));
+            }
         }
         crispasr_session_result_free(r);
     }
 
     jclass str_cls = env->FindClass("java/lang/String");
     if (!str_cls) return nullptr;
-    jobjectArray out = env->NewObjectArray(static_cast<jsize>(texts.size() * 3), str_cls, nullptr);
+    jobjectArray out = env->NewObjectArray(static_cast<jsize>(flat.size()), str_cls, nullptr);
     env->DeleteLocalRef(str_cls);
     if (!out) return nullptr;
-    for (size_t i = 0; i < texts.size(); ++i) {
-        jstring a = env->NewStringUTF(texts[i].c_str());
-        jstring b = env->NewStringUTF(std::to_string(t0s[i]).c_str());
-        jstring c = env->NewStringUTF(std::to_string(t1s[i]).c_str());
-        env->SetObjectArrayElement(out, static_cast<jsize>(i * 3), a);
-        env->SetObjectArrayElement(out, static_cast<jsize>(i * 3 + 1), b);
-        env->SetObjectArrayElement(out, static_cast<jsize>(i * 3 + 2), c);
+    for (size_t i = 0; i < flat.size(); ++i) {
+        jstring a = env->NewStringUTF(sanitize_utf8(flat[i]).c_str());
+        env->SetObjectArrayElement(out, static_cast<jsize>(i), a);
         if (a) env->DeleteLocalRef(a);
-        if (b) env->DeleteLocalRef(b);
-        if (c) env->DeleteLocalRef(c);
     }
     return out;
 }

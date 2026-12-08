@@ -2,6 +2,7 @@ package app.lecturetranscriber
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -65,8 +66,12 @@ object LongTranscriber {
                 val pcm = wav.readFloats(start, (end - start).toInt())
                 val out = Engine.runBlock(context, pcm, language, threads)
                 loadSec += out.loadSec
+                // 単語の情報が埋まっているかの確認用（logcat のタグ LongTranscriber）
+                val wordCount = out.segments.sumOf { it.words.size }
+                val untimed = out.segments.sumOf { seg -> seg.words.count { it.t0Ms < 0 || it.t1Ms < 0 } }
+                Log.i("LongTranscriber", "ブロック: セグメント %d / 単語 %d（時刻なし %d）".format(out.segments.size, wordCount, untimed))
 
-                val text = TranscriptFormat.lines(TranscriptFormat.shift(out.segments, start * 1000 / rate))
+                val text = TranscriptFormat.lines(TranscriptFormat.shift(SentenceSplitter.split(out.segments), start * 1000 / rate))
                 appendSynced(transcript, text)
                 info = info.copy(
                     transcribedSamples = end,

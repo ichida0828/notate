@@ -14,6 +14,13 @@ class TranscriptFormatTest {
     }
 
     @Test
+    fun formatClock() {
+        assertEquals("00:00", TranscriptFormat.formatClock(0))
+        assertEquals("05:07", TranscriptFormat.formatClock(307_999))
+        assertEquals("1:01:01", TranscriptFormat.formatClock(3_661_000))
+    }
+
+    @Test
     fun formatHms() {
         assertEquals("00:00:00", TranscriptFormat.formatHms(0))
         assertEquals("00:05:07", TranscriptFormat.formatHms(307_999))

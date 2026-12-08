@@ -1,26 +1,43 @@
 package app.lecturetranscriber.ui
 
 import android.content.Intent
+import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.os.SystemClock
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -45,11 +63,20 @@ import app.lecturetranscriber.RecordingStore
 import app.lecturetranscriber.SessionInfo
 import app.lecturetranscriber.SessionStore
 import app.lecturetranscriber.TranscriptFormat
+import app.lecturetranscriber.TranscriptItem
+import app.lecturetranscriber.TranscriptItems
+import app.lecturetranscriber.TranscriptParser
 import app.lecturetranscriber.TranscriptionJobs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private val SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
+/** ユーザーが手でスクロールしたあと、自動スクロールを止める時間 */
+private const val AUTO_SCROLL_PAUSE_MS = 5_000L
 
 /** 詳しい画面（録音 1 件）。文字起こしの実行は [TranscriptionJobs] が持つので、離れても続く。 */
 @Composable
@@ -93,29 +120,164 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val recordingNow = rec.activeId == id
     val otherBusy = (TranscriptionJobs.anyRunning() && !job.running) || rec.recording
 
-    Column(
-        Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    // ---- 再生 ----
+    val audioFile = remember(id) { File(dir, RecordingStore.AUDIO) }
+    val canPlay = e != null && e.info.isFinished && !recordingNow && audioFile.isFile
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var speed by remember { mutableFloatStateOf(1.0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableFloatStateOf(0f) }
+    var playError by remember { mutableStateOf<String?>(null) }
+
+    // 画面を離れたら release する。録音中のものは開かない
+    DisposableEffect(id, canPlay) {
+        var mp: MediaPlayer? = null
+        if (canPlay) {
+            try {
+                mp = MediaPlayer().apply {
+                    setDataSource(audioFile.absolutePath)
+                    prepare()
+                    setOnCompletionListener { playing = false }
+                }
+                durationMs = mp.duration.toLong().coerceAtLeast(0L)
+                positionMs = 0L
+                playError = null
+            } catch (ex: Exception) {
+                mp?.release()
+                mp = null
+                playError = "音声を再生できません: ${ex.message ?: ex.javaClass.simpleName}"
+            }
+        }
+        player = mp
+        onDispose {
+            mp?.release()
+            player = null
+            playing = false
+        }
+    }
+
+    // 再生位置を 200ms ごとに読む
+    LaunchedEffect(player) {
+        val mp = player ?: return@LaunchedEffect
+        while (true) {
+            try {
+                positionMs = mp.currentPosition.toLong()
+                playing = mp.isPlaying
+            } catch (_: IllegalStateException) {
+                break
+            }
+            delay(200)
+        }
+    }
+
+    fun applySpeed(mp: MediaPlayer) {
+        try {
+            mp.playbackParams = PlaybackParams().setSpeed(speed)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun seekTo(ms: Long, play: Boolean = false) {
+        val mp = player ?: return
+        val to = ms.coerceIn(0L, maxOf(0L, durationMs)).toInt()
+        mp.seekTo(to)
+        positionMs = to.toLong()
+        if (play && !mp.isPlaying) {
+            mp.start()
+            applySpeed(mp)
+            playing = true
+        }
+    }
+
+    fun togglePlay() {
+        val mp = player ?: return
+        if (mp.isPlaying) {
+            mp.pause()
+            playing = false
+        } else {
+            // 最後まで再生したあとは先頭から
+            if (durationMs > 0 && positionMs >= durationMs - 200) mp.seekTo(0)
+            mp.start()
+            applySpeed(mp)
+            playing = true
+        }
+    }
+
+    // ---- 本文 ----
+    val lines = remember(bodyText) { TranscriptParser.parse(bodyText) }
+    val bookmarksMs = remember(e?.info?.bookmarks) { (e?.info?.bookmarks ?: emptyList()).map { (it * 1000).toLong() } }
+    val items = remember(lines, bookmarksMs) { TranscriptItems.build(lines, bookmarksMs) }
+    val currentLine = if (player != null && (playing || positionMs > 0)) TranscriptItems.currentLine(lines, positionMs) else -1
+    val currentItem by remember(items) {
+        derivedStateOf { items.indexOfFirst { it is TranscriptItem.Line && it.index == currentLine } }
+    }
+
+    val listState = rememberLazyListState()
+    var lastUserScrollAt by remember { mutableLongStateOf(0L) }
+    var programmaticScroll by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling && !programmaticScroll) lastUserScrollAt = SystemClock.elapsedRealtime()
+        }
+    }
+    // 今の行へ自動スクロール（手で動かしたあとの 5 秒は止める）
+    LaunchedEffect(currentItem, playing) {
+        if (!playing || currentItem < 0) return@LaunchedEffect
+        if (SystemClock.elapsedRealtime() - lastUserScrollAt < AUTO_SCROLL_PAUSE_MS) return@LaunchedEffect
+        programmaticScroll = true
+        try {
+            // 先頭の 1 項目は見出し部分
+            listState.animateScrollToItem(currentItem + 1)
+        } finally {
+            programmaticScroll = false
+        }
+    }
+
+    if (e == null) {
+        Column(Modifier.systemBarsPadding().padding(horizontal = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
+                Text("録音", style = MaterialTheme.typography.titleLarge)
+            }
+            Text(if (loaded) "この録音は見つかりません" else "読み込み中…")
+        }
+        return
+    }
+    val info = e.info
+
+    Column(Modifier.systemBarsPadding().fillMaxSize()) {
+      LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp)) {
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
-            Text(e?.info?.displayTitle() ?: "録音", style = MaterialTheme.typography.titleLarge)
+            Text(info.displayTitle(), style = MaterialTheme.typography.titleLarge)
         }
 
-        if (e == null) {
-            Text(if (loaded) "この録音は見つかりません" else "読み込み中…")
-            return@Column
-        }
-        val info = e.info
 
         if (info.course.isNotBlank()) Text("科目: ${info.course}", style = MaterialTheme.typography.titleSmall)
         Text(
             "${SessionInfo.formatDateTime(info.startedAtMs)}　長さ ${TranscriptFormat.formatDuration(info.durationSec)}",
             style = MaterialTheme.typography.bodyMedium,
         )
-        if (info.bookmarks.isNotEmpty()) {
-            Text("★ " + info.bookmarks.joinToString("　") { TranscriptFormat.formatHms((it * 1000).toLong()) }, style = MaterialTheme.typography.bodySmall)
+        if (bookmarksMs.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("★", style = MaterialTheme.typography.bodySmall)
+                for (b in bookmarksMs) {
+                    Text(
+                        TranscriptFormat.formatHms(b),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(enabled = player != null) { seekTo(b, play = true) }.padding(vertical = 4.dp),
+                    )
+                }
+            }
         }
+        playError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        if (recordingNow) Text("録音中のため再生できません", style = MaterialTheme.typography.bodySmall)
 
         OutlinedButton(
             onClick = {
@@ -181,9 +343,40 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                     },
                 ) { Text("共有") }
             }
-            SelectionContainer { Text(bodyText, style = MaterialTheme.typography.bodySmall) }
+        }
+          }
         }
 
+        itemsIndexed(items) { _, item ->
+            when (item) {
+                is TranscriptItem.Mark -> Text(
+                    "★ " + TranscriptFormat.formatHms(item.ms),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = player != null) { seekTo(item.ms, play = true) }.padding(vertical = 4.dp),
+                )
+                is TranscriptItem.Line -> {
+                    val isCurrent = item.index == currentLine
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable(enabled = player != null) { seekTo(item.line.startMs, play = true) }
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            TranscriptFormat.formatClock(item.line.startMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.width(60.dp),
+                        )
+                        Text(item.line.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(
             onClick = { showDelete = true },
             enabled = !recordingNow && !job.running && info.isFinished,
@@ -192,6 +385,55 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
             Text("録音中・文字起こし中の録音は削除できません", style = MaterialTheme.typography.bodySmall)
         }
         Text("", Modifier.padding(16.dp))
+          }
+        }
+      }
+
+      // 再生の操作（再生できるときだけ）
+      val mp = player
+      if (mp != null) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            val total = maxOf(durationMs, 1L).toFloat()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(TranscriptFormat.formatClock(if (dragging) dragValue.toLong() else positionMs), style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = (if (dragging) dragValue else positionMs.toFloat()).coerceIn(0f, total),
+                    onValueChange = {
+                        dragging = true
+                        dragValue = it
+                    },
+                    onValueChangeFinished = {
+                        seekTo(dragValue.toLong())
+                        dragging = false
+                    },
+                    valueRange = 0f..total,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                )
+                Text(TranscriptFormat.formatClock(durationMs), style = MaterialTheme.typography.labelMedium)
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(onClick = { seekTo(positionMs - 10_000) }) { Text("-10秒") }
+                Button(onClick = { togglePlay() }) { Text(if (playing) "一時停止" else "再生") }
+                OutlinedButton(onClick = { seekTo(positionMs + 10_000) }) { Text("+10秒") }
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (v in SPEEDS) {
+                    FilterChip(
+                        selected = speed == v,
+                        onClick = {
+                            speed = v
+                            if (playing) applySpeed(mp)
+                        },
+                        label = { Text("${v}x") },
+                    )
+                }
+            }
+        }
+      }
     }
 
     if (showEdit && e != null) {
