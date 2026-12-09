@@ -67,7 +67,7 @@ fun SpeakerCountDialog(initial: Int, onDismiss: () -> Unit, onStart: (Int) -> Un
         title = { Text("人数を指定してやり直す") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("会議に出ていた人数を選びます。声をまとめ直すので、話者の名前は初期の名前に戻ります。")
+                Text("録音に話していた人数を選びます。声をまとめ直すので、話者の名前は初期の名前に戻ります。")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (k in 2..8) FilterChip(selected = n == k, onClick = { n = k }, label = { Text("${k}人") })
                 }
@@ -110,7 +110,7 @@ fun SpeakerAvatar(name: String, size: Dp = 20.dp) {
 }
 
 /**
- * 本文タブの上に出す「話者」の区画（会議の録音だけ）。状態・目立たない操作・話者の一覧（タップで名前を付け替える）。
+ * 本文タブの上に出す「話者」の区画。状態・目立たない操作・話者の一覧（タップで名前を付け替える）。
  * 区別そのものは [DiarizeJobs] が動かす。
  */
 @Composable
@@ -131,7 +131,7 @@ fun DiarizeSection(
         Text("話者", style = MaterialTheme.typography.titleSmall)
         val ready = hasTranscript && info.transcribed
         if (!ready) {
-            Text("文字起こしが最後まで終わると、自動で話者を区別します", style = MaterialTheme.typography.bodySmall, color = dim)
+            Text("文字起こしが最後まで終わると、話者を区別できます", style = MaterialTheme.typography.bodySmall, color = dim)
         }
         modelMissing?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

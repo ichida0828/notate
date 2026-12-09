@@ -156,7 +156,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val llm = llmJobs[id] ?: LlmJobState()
     val diarJobs by DiarizeJobs.states.collectAsState()
     val diar = diarJobs[id] ?: DiarizeState()
-    // 「cards」「glossary」のとき、その画面を全面に出す
+    // 「glossary」のとき、その画面を全面に出す
     var sub by rememberSaveable(id) { mutableStateOf<String?>(null) }
 
     val dir = remember(id) { File(RecordingStore.root(context), id) }
@@ -394,7 +394,6 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val info = e.info
 
     when (sub) {
-        "cards" -> { CardsScreen(id, dir, hasTranscript = e.hasTranscript, onBack = { sub = null }); return }
         "glossary" -> { GlossaryScreen(info.course, onBack = { sub = null; reloadTick++ }); return }
     }
 
@@ -420,21 +419,6 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                     }
                 },
             )
-            for ((kind, label) in listOf(SessionInfo.KIND_LECTURE to "講義", SessionInfo.KIND_MEETING to "会議")) {
-                DropdownMenuItem(
-                    text = { Text("種類: $label") },
-                    enabled = !recordingNow,
-                    leadingIcon = if (info.kind == kind) ({ Icon(Icons.Default.Check, contentDescription = "選択中") }) else null,
-                    onClick = {
-                        close()
-                        scope.launch {
-                            withContext(Dispatchers.IO) { RecordingStore.updateKind(dir, kind) }
-                            reloadTick++
-                            if (kind == SessionInfo.KIND_MEETING) withContext(Dispatchers.IO) { DiarizeJobs.maybeAutoStart(context, id) }
-                        }
-                    },
-                )
-            }
             HorizontalDivider(color = colors.outlineVariant)
             DropdownMenuItem(
                 text = { Text("書き出し") },
@@ -558,8 +542,8 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                             job.summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = dim) }
                             job.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
 
-                            // 話者（会議の録音だけ）
-                            if (!recordingNow && info.isFinished && (info.isMeeting || speakerData != null)) {
+                            // 話者（録音が終わっていて、文字起こしがあるとき）
+                            if (!recordingNow && info.isFinished && e.hasTranscript) {
                                 HorizontalDivider(color = colors.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
                                 DiarizeSection(
                                     info = info,
@@ -656,7 +640,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
 
                 TAB_SUMMARY -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
                     if (canUseLlm) {
-                        SummarySection(id, dir, info.kind, hasTranscript = e.hasTranscript)
+                        SummarySection(id, dir, hasTranscript = e.hasTranscript)
                     } else {
                         Text(
                             if (recordingNow) "録音を止めてから使えます" else "録音が終わってから使えます",
@@ -691,10 +675,6 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
 
                 else -> Column(Modifier.fillMaxSize()) {
                     if (canUseLlm) {
-                        Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { sub = "cards" }) { Text("単語カード") }
-                        }
-                        HorizontalDivider(color = colors.outlineVariant)
                         AskPanel(id, hasTranscript = e.hasTranscript, state = askState, modifier = Modifier.weight(1f))
                     } else {
                         Text(

@@ -51,7 +51,7 @@ object LongTranscriber {
             val keepBytes = if (start == 0L) 0L else info.transcriptBytes
             truncate(transcript, keepBytes)
             if (start == 0L) {
-                // 最初からやり直すので、前の話者の区別も消す（終わったあと、会議なら自動でやり直す）
+                // 最初からやり直すので、前の話者の区別も消す
                 Speakers.delete(dir)
                 info = SessionStore.update(dir) { it.copy(transcribedSamples = 0, transcriptBytes = 0, transcribed = false) } ?: info
             }

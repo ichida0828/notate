@@ -70,11 +70,6 @@ object RecordingStore {
         SessionStore.update(dir) { it.copy(course = course.trim()) }
     }
 
-    /** 録音の種類（講義／会議）だけを書き換える。 */
-    fun updateKind(dir: File, kind: String) {
-        SessionStore.update(dir) { it.copy(kind = SessionInfo.normalizeKind(kind)) }
-    }
-
     /** 最近使った科目（新しい録音から順に、重複を除いて最大 [max] 件）。 */
     fun recentCourses(list: List<RecordingEntry>, max: Int): List<String> =
         list.sortedByDescending { it.info.startedAtMs }

@@ -14,17 +14,14 @@ import java.io.File
 /**
  * 録音を止めたあとの通知（タイルからでも、録音画面・通知の停止ボタンからでも同じ）。
  * 1. 「科目を付けますか？」: 最近使った科目（最大 2 つ）のボタンと、自由入力（RemoteInput）のボタン。
- * 2. 科目を選ぶか入力すると、同じ通知が「講義／会議」の 2 ボタンに変わる。
- * 3. 種類を押すと、保存したことを伝える通知になる。
- * 何も押さなければ、科目は空、種類は講義のまま。通知をタップすると、その録音の詳しい画面を開く。
+ * 2. 科目を選ぶか入力すると、科目を保存し、通知を「科目を〇〇にしました」に差し替えて数秒で消す。
+ * 何も押さなければ、科目は空のまま。通知をタップすると、その録音の詳しい画面を開く。
  */
 object RecordedNotifier {
     const val ACTION_COURSE = "app.lecturetranscriber.action.RECORDED_COURSE"
     const val ACTION_COURSE_INPUT = "app.lecturetranscriber.action.RECORDED_COURSE_INPUT"
-    const val ACTION_KIND = "app.lecturetranscriber.action.RECORDED_KIND"
     const val EXTRA_ID = "recording_id"
     const val EXTRA_COURSE = "course"
-    const val EXTRA_KIND = "kind"
     const val KEY_COURSE_INPUT = "course_input"
 
     private const val CHANNEL = "recorded"
@@ -87,23 +84,14 @@ object RecordedNotifier {
         notify(app, id, b)
     }
 
-    /** 2 つ目の通知「講義／会議」を、同じ通知（同じ ID）として出す。 */
-    fun postAskKind(context: Context, id: String) {
+    /**
+     * 科目が決まったあと、「科目を〇〇にしました」に差し替え、数秒で消えるようにする。
+     * 自由入力（RemoteInput）で答えた通知は、取り消すだけでは残ることがある（Android 15 以降）ので、差し替えてから消す。
+     */
+    fun postCourseSaved(context: Context, id: String, course: String?) {
         val app = context.applicationContext
-        val course = SessionStore.read(File(RecordingStore.root(app), id))?.course.orEmpty()
-        val text = (if (course.isBlank()) "" else "科目: $course　") + summaryText(app, id)
-        val b = base(app, id, "講義ですか、会議ですか？", text)
-        b.addAction(0, "講義", broadcast(app, ACTION_KIND, id, EXTRA_KIND, SessionInfo.KIND_LECTURE))
-        b.addAction(0, "会議", broadcast(app, ACTION_KIND, id, EXTRA_KIND, SessionInfo.KIND_MEETING))
-        notify(app, id, b)
-    }
-
-    /** 種類まで決まったあとの通知（ボタンなし）。 */
-    fun postDone(context: Context, id: String) {
-        val app = context.applicationContext
-        val info = SessionStore.read(File(RecordingStore.root(app), id)) ?: return
-        val kindLabel = if (info.isMeeting) "会議" else "講義"
-        val b = base(app, id, "$kindLabel として保存しました", (if (info.course.isBlank()) "" else "科目: ${info.course}　") + summaryText(app, id))
+        val title = if (course.isNullOrBlank()) "科目は付けませんでした" else "科目を「$course」にしました"
+        val b = base(app, id, title, summaryText(app, id)).setSilent(true).setTimeoutAfter(4000)
         notify(app, id, b)
     }
 
@@ -116,7 +104,7 @@ object RecordedNotifier {
     }
 }
 
-/** 停止後の通知のボタン（科目・自由入力・種類）を受けて session.json を書き換える。 */
+/** 停止後の通知のボタン（科目・自由入力）を受けて session.json を書き換える。 */
 class RecordingMetaReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra(RecordedNotifier.EXTRA_ID) ?: return
@@ -127,21 +115,15 @@ class RecordingMetaReceiver : BroadcastReceiver() {
             try {
                 when (intent.action) {
                     RecordedNotifier.ACTION_COURSE -> {
-                        intent.getStringExtra(RecordedNotifier.EXTRA_COURSE)?.let { RecordingStore.updateCourse(dir, it) }
-                        RecordedNotifier.postAskKind(app, id)
+                        val course = intent.getStringExtra(RecordedNotifier.EXTRA_COURSE)
+                        course?.let { RecordingStore.updateCourse(dir, it) }
+                        RecordedNotifier.postCourseSaved(app, id, course)
                     }
                     RecordedNotifier.ACTION_COURSE_INPUT -> {
                         val typed = RemoteInput.getResultsFromIntent(intent)
                             ?.getCharSequence(RecordedNotifier.KEY_COURSE_INPUT)?.toString().orEmpty().trim()
                         if (typed.isNotEmpty()) RecordingStore.updateCourse(dir, typed)
-                        RecordedNotifier.postAskKind(app, id)
-                    }
-                    RecordedNotifier.ACTION_KIND -> {
-                        val kind = SessionInfo.normalizeKind(intent.getStringExtra(RecordedNotifier.EXTRA_KIND))
-                        RecordingStore.updateKind(dir, kind)
-                        RecordedNotifier.postDone(app, id)
-                        // 会議にしたとき、文字起こしがもう済んでいれば、ここで話者の区別を始める（まだなら、済んだときに始まる）
-                        if (kind == SessionInfo.KIND_MEETING) DiarizeJobs.maybeAutoStart(app, id)
+                        RecordedNotifier.postCourseSaved(app, id, typed)
                     }
                 }
             } finally {

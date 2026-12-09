@@ -52,25 +52,31 @@ class LlmPromptsTest {
     }
 
     @Test
-    fun 講義の指示に決められた見出しと禁止事項が入る() {
-        val s = LlmPrompts.summarySystem(SummaryKind.LECTURE, "")
-        listOf("概要", "要点", "重要な用語と説明", "先生が強調したこと・試験やテストに関わりそうなこと", "課題・締め切り・連絡事項", "本文に書かれていない事実は書かない")
-            .forEach { assertTrue(it, s.contains(it)) }
+    fun 要約の指示に決められた6つの見出しと禁止事項が入る() {
+        val s = LlmPrompts.summarySystem(false, "")
+        listOf(
+            "## 概要", "## 要点", "## 重要な用語と説明", "## 強調されたこと・試験やテストに関わりそうなこと",
+            "## 決まったこと・ToDo", "## 課題・締め切り・連絡事項", "本文に書かれていない事実は書かない",
+        ).forEach { assertTrue(it, s.contains(it)) }
+        assertFalse(s.contains("先生"))
     }
 
     @Test
-    fun 会議の指示に決められた見出しが入る() {
-        val s = LlmPrompts.summarySystem(SummaryKind.MEETING, "")
-        listOf("概要", "決まったこと", "ToDo", "未決事項").forEach { assertTrue(it, s.contains(it)) }
-        assertFalse(s.contains("先生"))
+    fun 話者ありのときだけSPEAKERSの指示が入る() {
+        assertTrue(LlmPrompts.summarySystem(true, "").contains("話者名"))
+        assertFalse(LlmPrompts.summarySystem(false, "").contains("話者名"))
+        val range = "00:00:00〜00:01:00"
+        assertTrue(LlmPrompts.noteMessages(true, "x", range, 1, 2, "")[0].content.contains("話者名"))
+        assertFalse(LlmPrompts.noteMessages(false, "x", range, 1, 2, "")[0].content.contains("話者名"))
+        assertTrue(LlmPrompts.summaryMessages(true, "x", "", false)[0].content.contains("話者名"))
+        assertFalse(LlmPrompts.summaryMessages(false, "x", "", false)[0].content.contains("話者名"))
     }
 
     @Test
     fun 用語集は指示に足される() {
         val g = Glossary.promptSection(listOf(GlossaryEntry("微分", listOf("尾分"))))
-        assertTrue(LlmPrompts.summarySystem(SummaryKind.LECTURE, g).contains("この授業の用語（正しい表記）"))
+        assertTrue(LlmPrompts.summarySystem(false, g).contains("この授業の用語（正しい表記）"))
         assertTrue(LlmPrompts.askSystem("本文", g, false).contains("尾分"))
-        assertTrue(LlmPrompts.cardsMessages("本文", g, false)[0].content.contains("尾分"))
     }
 
     @Test
@@ -78,14 +84,6 @@ class LlmPromptsTest {
         assertTrue(LlmPrompts.askSystem("本文", "", false).contains("[hh:mm:ss]"))
         assertTrue(LlmPrompts.askSystem("要約", "", true).contains("要約"))
         assertTrue(LlmPrompts.askSystem("[00:00:01] x", "", false).endsWith("[00:00:01] x"))
-    }
-
-    @Test
-    fun カードの指示は形式を指定する() {
-        val m = LlmPrompts.cardsMessages("本文", "", false)
-        assertTrue(m[0].content.contains("Q: 問い ||| A: 答え"))
-        assertEquals("system", m[0].role)
-        assertEquals("user", m[1].role)
     }
 
     @Test

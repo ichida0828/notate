@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 
-enum class LlmKind { SUMMARY, ASK, CARDS }
+enum class LlmKind { SUMMARY, ASK }
 
 /** 1 件の録音に対する言語モデル処理の状態。 */
 data class LlmJobState(
@@ -33,7 +33,7 @@ data class LlmJobState(
 private class LlmCancelled : Exception()
 
 /**
- * 言語モデルを使う処理（要約・質問・カード作成）を画面から切り離して動かす。
+ * 言語モデルを使う処理（要約・質問）を画面から切り離して動かす。
  * [TranscriptionJobs] と同じ作りで、画面を離れても続く。同時に動かせるのは全体で 1 本だけ。
  */
 object LlmJobs {
@@ -116,7 +116,14 @@ object LlmJobs {
         return r.text
     }
 
-    private class Source(val dir: File, val info: SessionInfo, val lines: List<TranscriptLine>, val glossary: String)
+    private class Source(
+        val dir: File,
+        val info: SessionInfo,
+        val lines: List<TranscriptLine>,
+        val glossary: String,
+        /** 各行に話者名を付けてあるか。 */
+        val withSpeakers: Boolean,
+    )
 
     private fun loadSource(app: Context, id: String): Source {
         val dir = File(RecordingStore.root(app), id)
@@ -125,20 +132,21 @@ object LlmJobs {
         val raw = if (f.isFile) TranscriptParser.parse(f.readText()) else emptyList()
         if (raw.isEmpty()) error("文字起こしがありません")
         // 話者を区別してあれば、各行を「名前: 本文」にして渡す
-        val lines = Speakers.labelLines(raw, Speakers.read(dir))
+        val speakerData = Speakers.read(dir)
+        val lines = Speakers.labelLines(raw, speakerData)
         val entries = GlossaryStore.read(app, info.course)
-        return Source(dir, info, lines, Glossary.promptSection(entries))
+        return Source(dir, info, lines, Glossary.promptSection(entries), withSpeakers = lines !== raw)
     }
 
     // ---------------------------------------------------------------- 要約
 
     /** 要約を始める。ほかの処理が動いているときは false。結果は録音フォルダの summary.md。 */
-    fun summarize(context: Context, id: String, kind: SummaryKind): Boolean {
+    fun summarize(context: Context, id: String): Boolean {
         val app = context.applicationContext
         if (!begin(id, LlmKind.SUMMARY)) return false
         launchJob(id, "要約") {
             val src = loadSource(app, id)
-            val text = runSummary(app, id, src, kind)
+            val text = runSummary(app, id, src)
             val out = File(src.dir, SUMMARY_FILE)
             out.writeText(text + "\n")
             null
@@ -146,7 +154,7 @@ object LlmJobs {
         return true
     }
 
-    private fun runSummary(app: Context, id: String, src: Source, kind: SummaryKind): String {
+    private fun runSummary(app: Context, id: String, src: Source): String {
         val nCtx = LlmEngine.nCtx(app)
         val maxOut = LlmEngine.MAX_OUTPUT_TOKENS
         val plain = TranscriptText.plain(src.lines)
@@ -155,23 +163,23 @@ object LlmJobs {
         fun tokens(m: List<ChatMessage>) = LlmEngine.countTokens(app, m)
         fun limit() = nCtx - maxOut - SAFETY_TOKENS
 
-        val full = tokens(LlmPrompts.summaryMessages(kind, plain, src.glossary, fromNotes = false))
+        val full = tokens(LlmPrompts.summaryMessages(src.withSpeakers, plain, src.glossary, fromNotes = false))
         update(id) { it.copy(status = "要約しています…") }
         if (full <= limit()) {
-            return generate(app, LlmPrompts.summaryMessages(kind, plain, src.glossary, false), maxOut, 0.3f) { t ->
+            return generate(app, LlmPrompts.summaryMessages(src.withSpeakers, plain, src.glossary, false), maxOut, 0.3f) { t ->
                 update(id) { it.copy(stream = t) }
             }
         }
 
         // 長い文字起こし: 部分ごとに要点メモ → メモをつないで最終の要約（map-reduce）
-        val emptyNote = tokens(LlmPrompts.noteMessages(kind, "", "00:00:00〜00:00:00", 1, 1, src.glossary))
-        val bodyTokens = (full - tokens(LlmPrompts.summaryMessages(kind, "", src.glossary, false))).coerceAtLeast(1)
+        val emptyNote = tokens(LlmPrompts.noteMessages(src.withSpeakers, "", "00:00:00〜00:00:00", 1, 1, src.glossary))
+        val bodyTokens = (full - tokens(LlmPrompts.summaryMessages(src.withSpeakers, "", src.glossary, false))).coerceAtLeast(1)
         var chars = TranscriptText.charsForBudget(limit() - emptyNote, bodyTokens, plain.length)
         var chunks = TranscriptText.chunk(src.lines, chars, totalEndMs)
         // 見積もりが外れて 1 部分が入りきらないときは、小さく切り直す
         repeat(4) {
             val tooBig = chunks.any { c ->
-                tokens(LlmPrompts.noteMessages(kind, c.text, TranscriptText.rangeLabel(c.startMs, c.endMs), 1, chunks.size, src.glossary)) > limit()
+                tokens(LlmPrompts.noteMessages(src.withSpeakers, c.text, TranscriptText.rangeLabel(c.startMs, c.endMs), 1, chunks.size, src.glossary)) > limit()
             }
             if (tooBig) {
                 chars = (chars * 0.7).toInt().coerceAtLeast(300)
@@ -183,7 +191,7 @@ object LlmJobs {
         for ((i, c) in chunks.withIndex()) {
             val range = TranscriptText.rangeLabel(c.startMs, c.endMs)
             update(id) { it.copy(status = "部分 ${i + 1} / ${chunks.size}（$range）を要点メモにしています…") }
-            val note = generate(app, LlmPrompts.noteMessages(kind, c.text, range, i + 1, chunks.size, src.glossary), maxOut, 0.3f) { t ->
+            val note = generate(app, LlmPrompts.noteMessages(src.withSpeakers, c.text, range, i + 1, chunks.size, src.glossary), maxOut, 0.3f) { t ->
                 update(id) { s -> s.copy(stream = (notes + "### $range\n$t").joinToString("\n\n")) }
             }
             notes.add("### $range\n$note")
@@ -193,7 +201,7 @@ object LlmJobs {
         // メモが 1 回に入らないときは、メモどうしをさらにまとめる（最大 3 回）
         var current: List<String> = notes
         var round = 0
-        while (round < 3 && tokens(LlmPrompts.summaryMessages(kind, current.joinToString("\n\n"), src.glossary, true)) > limit()) {
+        while (round < 3 && tokens(LlmPrompts.summaryMessages(src.withSpeakers, current.joinToString("\n\n"), src.glossary, true)) > limit()) {
             round++
             val joined = current.joinToString("\n\n")
             val perToken = joined.length.toDouble() / tokens(LlmPrompts.mergeNotesMessages(joined, src.glossary)).coerceAtLeast(1)
@@ -214,7 +222,7 @@ object LlmJobs {
         }
 
         update(id) { it.copy(status = "メモをつないで最終の要約を作っています…", stream = "") }
-        return generate(app, LlmPrompts.summaryMessages(kind, current.joinToString("\n\n"), src.glossary, true), maxOut, 0.3f) { t ->
+        return generate(app, LlmPrompts.summaryMessages(src.withSpeakers, current.joinToString("\n\n"), src.glossary, true), maxOut, 0.3f) { t ->
             update(id) { it.copy(stream = t) }
         }
     }
@@ -261,33 +269,5 @@ object LlmJobs {
         }
         if (!fits(messages)) error("質問が長すぎて入りきりません")
         return generate(app, messages, ASK_MAX_TOKENS, 0.3f) { t -> update(id) { it.copy(stream = t) } }
-    }
-
-    // ---------------------------------------------------------------- 単語カード
-
-    fun makeCards(context: Context, id: String): Boolean {
-        val app = context.applicationContext
-        if (!begin(id, LlmKind.CARDS)) return false
-        launchJob(id, "カード作成") {
-            val src = loadSource(app, id)
-            val nCtx = LlmEngine.nCtx(app)
-            val maxOut = LlmEngine.MAX_OUTPUT_TOKENS
-            fun fits(m: List<ChatMessage>) = LlmEngine.countTokens(app, m) + maxOut + SAFETY_TOKENS <= nCtx
-
-            var messages = LlmPrompts.cardsMessages(TranscriptText.plain(src.lines), src.glossary, false)
-            if (!fits(messages)) {
-                val summary = File(src.dir, SUMMARY_FILE).takeIf { it.isFile }?.readText()?.trim().orEmpty()
-                if (summary.isEmpty()) error("本文が長すぎて、このモデルでは一度に読めません。先に「要約する」で要約を作ってください")
-                messages = LlmPrompts.cardsMessages(summary, src.glossary, true)
-                if (!fits(messages)) error("要約でも長すぎて入りきりません")
-            }
-            update(id) { it.copy(status = "カードを作っています…") }
-            val text = generate(app, messages, maxOut, 0.4f) { t -> update(id) { it.copy(stream = t) } }
-            val cards = Cards.parse(text)
-            if (cards.isEmpty()) error("カードを読み取れませんでした。もう一度試してください")
-            Cards.write(src.dir, cards)
-            null
-        }
-        return true
     }
 }

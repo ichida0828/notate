@@ -468,9 +468,6 @@ private fun RecordingRow(entry: RecordingEntry, recordingNow: Boolean, onClick: 
                     if (entry.info.bookmarks.isNotEmpty()) {
                         Text("★${entry.info.bookmarks.size}", style = MaterialTheme.typography.bodySmall.tabularNumbers(), color = AppTheme.colors.record)
                     }
-                    if (entry.info.isMeeting) {
-                        Text("会議", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                     if (initials.isNotEmpty()) Avatars(initials)
                     if (!running && status != "済み") {
                         Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

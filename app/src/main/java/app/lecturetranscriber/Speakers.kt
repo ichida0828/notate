@@ -287,7 +287,7 @@ object Speakers {
         }
     }
 
-    /** 話者の情報があれば、各行の本文を「名前: 本文」にした行を返す（要約・質問・カード・書き出し用）。無ければそのまま。 */
+    /** 話者の情報があれば、各行の本文を「名前: 本文」にした行を返す（要約・質問・書き出し用）。無ければそのまま。 */
     fun labelLines(lines: List<TranscriptLine>, data: SpeakerData?): List<TranscriptLine> {
         val spk = speakersForLines(lines, data) ?: return lines
         return lines.mapIndexed { i, l -> if (l.text.isEmpty()) l else l.copy(text = data!!.nameOf(spk[i]) + ": " + l.text) }

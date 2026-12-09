@@ -258,7 +258,7 @@ fun ModelsScreen(onBack: () -> Unit) {
         ModelRow(
             icon = Icons.Filled.Person,
             title = "話者の区別",
-            detail = "${DiarModels.TOTAL_SIZE_TEXT.removePrefix("約 ")}・会議の録音で使います",
+            detail = "${DiarModels.TOTAL_SIZE_TEXT.removePrefix("約 ")}・話者の区別に使います",
             installed = DiarModels.allExist(context).also { refresh },
             activeState = rowState(ModelTarget.Diar, active, activeIsImport, fraction, progressLabel),
             busy = busy,

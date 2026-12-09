@@ -78,8 +78,6 @@ object TranscriptionJobs {
             } finally {
                 update(id) { it.copy(running = false, finishedSeq = it.finishedSeq + 1) }
                 synchronized(lock) { runningId = null }
-                // 会議の録音で、最後まで文字起こしできていれば、続けて話者を区別する（中止・失敗のときは session が済みになっていない）
-                DiarizeJobs.maybeAutoStart(app, id)
             }
         }
         return true

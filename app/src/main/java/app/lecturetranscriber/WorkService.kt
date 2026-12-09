@@ -98,7 +98,6 @@ class WorkService : Service() {
             val title = when (st.kind) {
                 LlmKind.SUMMARY -> "要約中"
                 LlmKind.ASK -> "質問に回答中"
-                LlmKind.CARDS -> "単語カードを作成中"
                 null -> "処理中"
             }
             out["l:$id"] = Work("l:$id", id, st.kind, title, null, st.status.ifBlank { titleOf(id) })
@@ -134,7 +133,6 @@ class WorkService : Service() {
             val st = l[w.id]
             val label = when (w.kind) {
                 LlmKind.SUMMARY -> "要約"
-                LlmKind.CARDS -> "単語カード"
                 else -> null
             }
             when {

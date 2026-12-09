@@ -23,11 +23,7 @@ data class SessionInfo(
     val title: String = "",
     /** 科目名（自由入力）。空なら未設定。 */
     val course: String = "",
-    /** 録音の種類。[KIND_LECTURE]（講義）か [KIND_MEETING]（会議）。古い session.json にはないので講義として読む。 */
-    val kind: String = KIND_LECTURE,
 ) {
-    val isMeeting: Boolean get() = kind == KIND_MEETING
-
     val isFinished: Boolean get() = state == STATE_FINISHED
 
     /** 画面に出す名前。title が空なら「yyyy-MM-dd HH:mm の録音」。 */
@@ -36,11 +32,6 @@ data class SessionInfo(
     companion object {
         const val STATE_RECORDING = "recording"
         const val STATE_FINISHED = "finished"
-        const val KIND_LECTURE = "lecture"
-        const val KIND_MEETING = "meeting"
-
-        /** 知らない値は講義にそろえる。 */
-        fun normalizeKind(kind: String?): String = if (kind == KIND_MEETING) KIND_MEETING else KIND_LECTURE
 
         fun displayTitle(title: String, startedAtMs: Long): String =
             title.ifBlank { formatDateTime(startedAtMs) + " の録音" }
@@ -63,7 +54,6 @@ object SessionJson {
         o.put("transcribed", s.transcribed)
         o.put("title", s.title)
         o.put("course", s.course)
-        o.put("kind", s.kind)
         return o.toString(2)
     }
 
@@ -82,7 +72,6 @@ object SessionJson {
             transcribed = o.optBoolean("transcribed", false),
             title = o.optString("title", ""),
             course = o.optString("course", ""),
-            kind = SessionInfo.normalizeKind(o.optString("kind", SessionInfo.KIND_LECTURE)),
         )
     } catch (_: Exception) {
         null
@@ -112,12 +101,12 @@ object SessionStore {
 
     /**
      * 録音サービスが持つ [snapshot]（録音の長さ・ブックマーク・文字起こしの進み）を書く。
-     * ただし名前・科目・種類は、通知のボタンや画面で変えられているかもしれないので、ファイルにある値を残す。
+     * ただし名前・科目は、通知のボタンや画面で変えられているかもしれないので、ファイルにある値を残す。
      */
     @Synchronized
     fun writeKeepingMeta(dir: File, snapshot: SessionInfo) {
         val cur = read(dir)
-        write(dir, if (cur == null) snapshot else snapshot.copy(title = cur.title, course = cur.course, kind = cur.kind))
+        write(dir, if (cur == null) snapshot else snapshot.copy(title = cur.title, course = cur.course))
     }
 
     @Synchronized

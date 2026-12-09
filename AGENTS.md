@@ -1,6 +1,6 @@
 # Notate（リポジトリ ichida0828/notate）の作業ルール
 
-Cohere Transcribe 2 Nano を端末上で動かす速度測定用の Android 試作。詳しい手順は `README.md`。
+授業や会議の録音を、Android 端末の中だけで文字起こし・要約するアプリ（Notate）。音声認識は Cohere Transcribe 2 Nano を端末上で動かす。詳しい手順は `README.md`。
 
 - ユーザーへの返答・報告・コード内コメント・コミットメッセージは日本語。
 - git の作者は設定を変えず、コマンドごとに指定する: `git -c user.name=Claude -c user.email=noreply@anthropic.com commit ...`

@@ -29,7 +29,7 @@ data class DiarizeState(
 private class DiarizeCancelled : Exception()
 
 /**
- * 会議の録音の話者の区別。[TranscriptionJobs] や [LlmJobs] と同じ作りで、画面を離れても続く。
+ * 録音の話者の区別。[TranscriptionJobs] や [LlmJobs] と同じ作りで、画面を離れても続く。
  * 区別するのは文字起こしが終わった録音で、同時に動かせるのは全体で 1 本だけ。文字起こし・言語モデルとは同時に動かさない。
  *
  * 方式: pyannote で発話の区切りを作る → 発話ごとに TitaNet で声の特徴を取る → 録音全体の特徴をまとめて一度にグループ分け。
@@ -66,26 +66,6 @@ object DiarizeJobs {
     /** モデルが入っていれば null、無ければ画面に出す案内。 */
     fun modelMissingMessage(context: Context): String? =
         if (DiarModels.allExist(context)) null else "話者の区別モデルを入れてください（設定の「モデルの管理」から）"
-
-    /**
-     * 会議の録音で、文字起こしが済んでいて、まだ区別していなければ自動で始める。
-     * 種類が会議に変わったとき・文字起こしが終わったときに呼ぶ。モデルが無い・ほかの処理が動いているときは何もしない。
-     */
-    fun maybeAutoStart(context: Context, id: String) {
-        val app = context.applicationContext
-        try {
-            val dir = File(RecordingStore.root(app), id)
-            val info = SessionStore.read(dir) ?: return
-            if (!info.isMeeting || !info.transcribed || !info.isFinished) return
-            val t = File(dir, RecordingStore.TRANSCRIPT)
-            if (!t.isFile || t.length() == 0L) return
-            if (File(dir, Speakers.FILE).isFile) return
-            if (!DiarModels.allExist(app)) return
-            start(app, id)
-        } catch (e: Throwable) {
-            Log.w(TAG, "自動開始に失敗", e)
-        }
-    }
 
     /**
      * 話者の区別を始める。ほかの処理（文字起こし・要約・録音）が動いているときは何もせず false。

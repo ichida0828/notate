@@ -15,7 +15,7 @@ enum class SpeedKind(private val table: IntArray) {
     /** 録音後の文字起こし。 */
     TRANSCRIBE(intArrayOf(2, 4, 6)),
 
-    /** 要約・質問・単語カード。 */
+    /** 要約・質問。 */
     SUMMARY(intArrayOf(2, 4, 6));
 
     /** 段階に対応するスレッド数。端末のコア数を上限にする（最低 1）。 */

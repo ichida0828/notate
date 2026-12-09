@@ -1,17 +1,5 @@
 package app.lecturetranscriber
 
-/** 要約の種類。 */
-enum class SummaryKind(val label: String) {
-    LECTURE("講義"),
-    MEETING("会議");
-
-    companion object {
-        /** 既定の種類: 録音の種類（[SessionInfo.kind]）が会議なら会議、それ以外は講義。 */
-        fun defaultFor(recordingKind: String): SummaryKind =
-            if (recordingKind == SessionInfo.KIND_MEETING) MEETING else LECTURE
-    }
-}
-
 /** 本文の一部分（長い文字起こしを分割したとき）。時刻はミリ秒。 */
 data class TextChunk(val startMs: Long, val endMs: Long, val text: String)
 
@@ -77,18 +65,17 @@ object TranscriptText {
 object LlmPrompts {
     private const val FACTS = "本文に書かれていない事実は書かない。推測で補わない。分からない項目は「記載なし」と書く。"
 
-    /** 会議の本文に話者名が付いているときの注意（付いていなければ無視される）。 */
+    /** 本文に話者名が付いているときの注意（付いていなければ無視される）。 */
     private const val SPEAKERS =
         "本文の各行は「話者名: 発言」の形のことがある。そのときは、ToDo の担当や発言者を書くとき、この話者名をそのまま使う。"
 
     private fun withGlossary(base: String, glossary: String): String =
         if (glossary.isBlank()) base else base + "\n\n" + glossary.trim()
 
-    /** 最終の要約の指示（system）。 */
-    fun summarySystem(kind: SummaryKind, glossary: String): String {
-        val body = when (kind) {
-            SummaryKind.LECTURE -> """
-あなたは大学の講義の文字起こしを要約するアシスタントです。次の見出しで、Markdown・日本語で出力してください。
+    /** 最終の要約の指示（system）。[withSpeakers] は本文の各行に話者名が付いているとき。 */
+    fun summarySystem(withSpeakers: Boolean, glossary: String): String {
+        val body = """
+あなたは講義や会議などの録音の文字起こしを要約するアシスタントです。次の見出しで、Markdown・日本語で出力してください。
 
 ## 概要
 （3〜5 行）
@@ -96,47 +83,34 @@ object LlmPrompts {
 （箇条書き）
 ## 重要な用語と説明
 （用語ごとに箇条書きで短く説明）
-## 先生が強調したこと・試験やテストに関わりそうなこと
+## 強調されたこと・試験やテストに関わりそうなこと
 （箇条書き）
+## 決まったこと・ToDo
+（担当・期限が分かれば書く。無ければ見出しごと省く）
 ## 課題・締め切り・連絡事項
-（日時は本文のとおりに書く）
+（日時は本文のとおりに書く。無ければ見出しごと省く）
 
-$FACTS
-""".trimIndent()
-            SummaryKind.MEETING -> """
-あなたは会議の文字起こしを要約するアシスタントです。次の見出しで、Markdown・日本語で出力してください。
-
-## 概要
-## 決まったこと
-## ToDo
-（担当・期限が分かれば書く）
-## 未決事項
-
-$SPEAKERS
-$FACTS
-""".trimIndent()
-        }
+""".trimIndent() + "\n\n" + (if (withSpeakers) SPEAKERS + "\n" else "") + FACTS
         return withGlossary(body, glossary)
     }
 
     /** 最終の要約を作る入力。[body] は本文、または部分ごとの要点メモをつないだもの。 */
-    fun summaryMessages(kind: SummaryKind, body: String, glossary: String, fromNotes: Boolean): List<ChatMessage> {
+    fun summaryMessages(withSpeakers: Boolean, body: String, glossary: String, fromNotes: Boolean): List<ChatMessage> {
         val intro = if (fromNotes) {
             "次は、長い文字起こしを部分ごとにまとめた要点メモです。これをもとに、全体の要約を作ってください。"
         } else {
             "次は文字起こしの本文です。要約してください。"
         }
-        return listOf(ChatMessage.system(summarySystem(kind, glossary)), ChatMessage.user("$intro\n\n$body"))
+        return listOf(ChatMessage.system(summarySystem(withSpeakers, glossary)), ChatMessage.user("$intro\n\n$body"))
     }
 
     /** 本文の 1 部分を要点メモにする入力。 */
-    fun noteMessages(kind: SummaryKind, body: String, range: String, index: Int, total: Int, glossary: String): List<ChatMessage> {
-        val what = if (kind == SummaryKind.LECTURE) "講義" else "会議"
+    fun noteMessages(withSpeakers: Boolean, body: String, range: String, index: Int, total: Int, glossary: String): List<ChatMessage> {
         val system = withGlossary(
-            "あなたは${what}の文字起こしから要点メモを作るアシスタントです。日本語の箇条書きで、" +
+            "あなたは録音の文字起こしから要点メモを作るアシスタントです。日本語の箇条書きで、" +
                 "要点・重要な用語とその説明・強調されたこと・課題や締め切りや連絡事項（日時はそのまま）・" +
                 "決まったことや ToDo を、漏らさず簡潔に書いてください。" +
-                (if (kind == SummaryKind.MEETING) SPEAKERS else "") + FACTS,
+                (if (withSpeakers) SPEAKERS else "") + FACTS,
             glossary,
         )
         return listOf(
@@ -164,17 +138,5 @@ $FACTS
             "本文に書かれていないことは「本文からは分かりません」と答えてください。" +
             "本文の各行が「話者名: 発言」の形のときは、誰の発言かも答えに含めてください。"
         return withGlossary(base, glossary) + "\n\n---\n" + body
-    }
-
-    /** 単語カード作成の入力。 */
-    fun cardsMessages(body: String, glossary: String, isSummary: Boolean): List<ChatMessage> {
-        val src = if (isSummary) "要約" else "文字起こしの本文"
-        val system = withGlossary(
-            "あなたは試験勉強用の一問一答カードを作るアシスタントです。次の${src}から、重要な用語・定義・要点を問う" +
-                "カードを 10〜20 枚、日本語で作ってください。出力は 1 行に 1 枚、次の形式だけにして、前置きや番号や" +
-                "空行は書かないでください。\nQ: 問い ||| A: 答え\n$FACTS",
-            glossary,
-        )
-        return listOf(ChatMessage.system(system), ChatMessage.user("$src:\n\n$body"))
     }
 }

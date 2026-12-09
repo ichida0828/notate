@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -20,7 +19,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -34,7 +32,6 @@ import app.lecturetranscriber.LlmJobState
 import app.lecturetranscriber.LlmJobs
 import app.lecturetranscriber.LlmKind
 import app.lecturetranscriber.LlmStore
-import app.lecturetranscriber.SummaryKind
 import app.lecturetranscriber.TranscriptionJobs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,7 +55,7 @@ fun llmUnavailableReason(): String? {
 
 /** 「要約」タブの中身。要約があれば本文を先に出し、作り直し・コピー・共有は控えめなボタンにする。 */
 @Composable
-fun SummarySection(id: String, dir: File, recordingKind: String, hasTranscript: Boolean) {
+fun SummarySection(id: String, dir: File, hasTranscript: Boolean) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val jobs by LlmJobs.states.collectAsState()
@@ -69,9 +66,6 @@ fun SummarySection(id: String, dir: File, recordingKind: String, hasTranscript: 
     val unavailable = llmUnavailableReason()
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
 
-    // 録音の種類（講義／会議）に合わせた既定。種類を切り替えたら、既定も変わる
-    var kindName by rememberSaveable(id, recordingKind) { mutableStateOf(SummaryKind.defaultFor(recordingKind).name) }
-    val kind = SummaryKind.valueOf(kindName)
     var saved by remember(id) { mutableStateOf("") }
     var message by remember(id) { mutableStateOf<String?>(null) }
 
@@ -84,15 +78,10 @@ fun SummarySection(id: String, dir: File, recordingKind: String, hasTranscript: 
     val canStart = hasTranscript && !llm.running && !otherBusy && unavailable == null
     fun start() {
         message = null
-        if (!LlmJobs.summarize(context, id, kind)) message = "ほかの処理が動いています"
+        if (!LlmJobs.summarize(context, id)) message = "ほかの処理が動いています"
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SummaryKind.entries.forEach { k ->
-                FilterChip(selected = kind == k, onClick = { kindName = k.name }, enabled = !llm.running, label = { Text(k.label) })
-            }
-        }
         val shown = if (summarizing && llm.stream.isNotEmpty()) llm.stream else saved
         if (shown.isNotEmpty()) MarkdownText(shown)
 
