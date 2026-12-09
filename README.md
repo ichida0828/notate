@@ -40,9 +40,9 @@ export JAVA_HOME=$HOME/.jdks/jbr-21.0.11
 
   ```bash
   rm -rf app/.cxx && ./gradlew assembleDebug -PggmlArmArch=armv8.2-a+dotprod+i8mm -PabiFilters=arm64-v8a
-  cp app/build/outputs/apk/debug/app-debug.apk dist/lecture-transcriber-0.1.0-i8mm.apk
+  cp app/build/outputs/apk/debug/app-debug.apk dist/notate-0.1.0-i8mm.apk
   rm -rf app/.cxx && ./gradlew assembleDebug -PggmlArmArch=armv8.2-a+dotprod -PabiFilters=arm64-v8a
-  cp app/build/outputs/apk/debug/app-debug.apk dist/lecture-transcriber-0.1.0-dotprod.apk
+  cp app/build/outputs/apk/debug/app-debug.apk dist/notate-0.1.0-dotprod.apk
   ```
 
 ## スマホだけで試す手順（PC と USB でつなげないとき）

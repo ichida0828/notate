@@ -1,4 +1,4 @@
-# lecture-transcriber の作業ルール
+# Notate（リポジトリ ichida0828/notate）の作業ルール
 
 Cohere Transcribe 2 Nano を端末上で動かす速度測定用の Android 試作。詳しい手順は `README.md`。
 

@@ -50,7 +50,7 @@ object ModelDownloader {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 30_000
             conn.readTimeout = 60_000
-            conn.setRequestProperty("User-Agent", "lecture-transcriber")
+            conn.setRequestProperty("User-Agent", "notate")
             conn.setRequestProperty("Accept-Encoding", "identity")
             if (offset > 0) conn.setRequestProperty("Range", "bytes=$offset-")
             val code = conn.responseCode
