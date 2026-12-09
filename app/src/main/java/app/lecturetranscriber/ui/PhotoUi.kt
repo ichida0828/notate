@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -178,12 +179,12 @@ fun decodePhoto(file: File, maxPx: Int): Bitmap? {
 fun PhotoThumb(file: File, secLabel: String, size: Dp, onClick: () -> Unit) {
     val bmp by produceState<Bitmap?>(null, file) { value = withContext(Dispatchers.IO) { decodePhoto(file, 256) } }
     Column(Modifier.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(size).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
             bmp?.let {
                 Image(it.asImageBitmap(), contentDescription = "写真", contentScale = ContentScale.Crop, modifier = Modifier.size(size))
             } ?: Text("…")
         }
-        Text(secLabel, style = MaterialTheme.typography.labelSmall)
+        Text(secLabel, style = MaterialTheme.typography.labelSmall.tabularNumbers(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
@@ -226,7 +227,7 @@ fun PhotoViewer(file: File, title: String, onClose: () -> Unit, onDelete: () -> 
             onDismissRequest = { confirm = false },
             title = { Text("この写真を削除しますか") },
             text = { Text("元に戻せません。") },
-            confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text("削除") } },
+            confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text("削除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("やめる") } },
         )
     }

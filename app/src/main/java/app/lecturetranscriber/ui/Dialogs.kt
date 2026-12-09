@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +53,7 @@ fun EditMetaDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (courses.isNotEmpty()) {
-                    Text("既存の科目から選ぶ")
+                    Text("既存の科目から選ぶ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (c in courses) {
                             FilterChip(selected = course == c, onClick = { course = c }, label = { Text(c) })
@@ -73,7 +74,7 @@ fun ConfirmDeleteDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("削除しますか") },
         text = { Text("録音と文字起こしを削除します。元に戻せません") },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("削除") } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("削除", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
 }

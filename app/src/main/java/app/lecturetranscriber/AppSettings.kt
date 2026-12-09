@@ -2,6 +2,33 @@ package app.lecturetranscriber
 
 import android.content.Context
 
+/** 処理の速さの段階（画面では「省電力・標準・速い」）。内部ではスレッド数に対応づける。 */
+enum class SpeedLevel(val label: String) {
+    SAVER("省電力"), NORMAL("標準"), FAST("速い")
+}
+
+/** 速さの段階をどの処理に使うか。 */
+enum class SpeedKind(private val table: IntArray) {
+    /** 録音しながらの文字起こし。 */
+    LIVE(intArrayOf(1, 2, 4)),
+
+    /** 録音後の文字起こし。 */
+    TRANSCRIBE(intArrayOf(2, 4, 6)),
+
+    /** 要約・質問・単語カード。 */
+    SUMMARY(intArrayOf(2, 4, 6));
+
+    /** 段階に対応するスレッド数。端末のコア数を上限にする（最低 1）。 */
+    fun threadsFor(level: SpeedLevel, cores: Int): Int = minOf(table[level.ordinal], cores).coerceAtLeast(1)
+
+    /**
+     * 保存されているスレッド数に最も近い段階。距離が同じなら省電力側を選ぶ。
+     * コア数で丸めた結果が同じ段階どうし（例: 4 コアで標準と速い）は、低いほうを返す。
+     */
+    fun nearestLevel(threads: Int, cores: Int): SpeedLevel =
+        SpeedLevel.entries.minByOrNull { kotlin.math.abs(threadsFor(it, cores) - threads) } ?: SpeedLevel.NORMAL
+}
+
 /** 言語とスレッド数の設定（SharedPreferences）。 */
 object AppSettings {
     private const val PREFS = "settings"
@@ -70,6 +97,32 @@ object AppSettings {
 
     fun setLlmThreads(context: Context, n: Int) {
         prefs(context).edit().putInt(KEY_LLM_THREADS, n.coerceIn(1, 8)).apply()
+    }
+
+    /** 速さの段階として見た今の設定（保存値に最も近い段階）。 */
+    fun speedLevel(context: Context, kind: SpeedKind): SpeedLevel {
+        val threads = when (kind) {
+            SpeedKind.LIVE -> liveThreads(context)
+            SpeedKind.TRANSCRIBE -> threads(context)
+            SpeedKind.SUMMARY -> llmThreads(context)
+        }
+        val cores = Runtime.getRuntime().availableProcessors()
+        // コア数が少ないと「標準」と「速い」が同じスレッド数になる。選んだ段階を覚えておき、数が合えばそれを出す
+        val chosen = prefs(context).getString("speed_level_${kind.name}", null)
+            ?.let { name -> SpeedLevel.entries.firstOrNull { it.name == name } }
+        if (chosen != null && kind.threadsFor(chosen, cores) == threads) return chosen
+        return kind.nearestLevel(threads, cores)
+    }
+
+    /** 速さの段階を、対応するスレッド数にして保存する（保存のキーは従来のまま）。 */
+    fun setSpeedLevel(context: Context, kind: SpeedKind, level: SpeedLevel) {
+        val n = kind.threadsFor(level, Runtime.getRuntime().availableProcessors())
+        prefs(context).edit().putString("speed_level_${kind.name}", level.name).apply()
+        when (kind) {
+            SpeedKind.LIVE -> setLiveThreads(context, n)
+            SpeedKind.TRANSCRIBE -> setThreads(context, n)
+            SpeedKind.SUMMARY -> setLlmThreads(context, n)
+        }
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

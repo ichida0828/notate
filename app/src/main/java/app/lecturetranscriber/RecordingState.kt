@@ -26,5 +26,8 @@ data class RecState(
 object RecordingState {
     val state = MutableStateFlow(RecState())
 
+    /** 録音中の入力の大きさ（0〜1）。波形用に細かく変わるので、RecState とは別にしている。 */
+    val level = MutableStateFlow(0f)
+
     fun update(f: (RecState) -> RecState) = state.update(f)
 }

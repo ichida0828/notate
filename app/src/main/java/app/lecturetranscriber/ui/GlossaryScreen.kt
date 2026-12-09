@@ -76,7 +76,7 @@ fun GlossaryScreen(initialCourse: String, onBack: () -> Unit) {
 
     BackHandler { save(); onBack() }
 
-    Column(Modifier.systemBarsPadding().fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.systemBarsPadding().fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { save(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
             Text("用語集", style = MaterialTheme.typography.titleLarge)
@@ -84,6 +84,7 @@ fun GlossaryScreen(initialCourse: String, onBack: () -> Unit) {
         Text(
             "「正しい表記」と、文字起こしで間違えやすい読み・表記（カンマ区切り）を登録します。要約・質問・カード作成の指示に使われ、「用語集で直す」で本文の置き換えにも使えます。科目が無い録音は「共通」を使います。",
             style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             courses.forEach { c ->
@@ -104,12 +105,12 @@ fun GlossaryScreen(initialCourse: String, onBack: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedTextField(value = r.term, onValueChange = { r.term = it }, label = { Text("正しい表記") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = r.aliases, onValueChange = { r.aliases = it }, label = { Text("よくある誤認識（カンマ区切り・任意）") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = { rows.removeAt(i) }) { Text("この項目を削除") }
+                    OutlinedButton(onClick = { rows.removeAt(i) }) { Text("この項目を削除", color = MaterialTheme.colorScheme.error) }
                 }
             }
             OutlinedButton(onClick = { rows.add(EditRow("", "")) }) { Text("項目を追加") }
         }
-        savedMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        savedMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AppTheme.colors.done) }
         Button(onClick = { save(); savedMessage = "保存しました" }, modifier = Modifier.fillMaxWidth()) { Text("保存") }
     }
 }

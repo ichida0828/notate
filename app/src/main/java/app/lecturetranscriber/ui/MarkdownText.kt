@@ -32,7 +32,7 @@ private fun annotated(spans: List<MdSpan>): AnnotatedString = buildAnnotatedStri
 @Composable
 fun MarkdownText(text: String, modifier: Modifier = Modifier) {
     val blocks = remember(text) { Markdown.parse(text) }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (b in blocks) {
             when (b) {
                 is MdBlock.Heading -> Text(
@@ -43,14 +43,15 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
                         else -> MaterialTheme.typography.titleSmall
                     },
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 10.dp),
                 )
                 is MdBlock.Bullet -> Row(Modifier.padding(start = (14 * b.indent).dp)) {
-                    Text(b.marker, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(24.dp))
-                    Text(annotated(b.spans), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(b.marker, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(24.dp))
+                    Text(annotated(b.spans), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                 }
-                is MdBlock.Paragraph -> Text(annotated(b.spans), style = MaterialTheme.typography.bodyMedium)
-                MdBlock.Blank -> Spacer(Modifier.height(4.dp))
+                is MdBlock.Paragraph -> Text(annotated(b.spans), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                MdBlock.Blank -> Spacer(Modifier.height(2.dp))
             }
         }
     }

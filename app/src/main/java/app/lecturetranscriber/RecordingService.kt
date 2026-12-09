@@ -175,6 +175,10 @@ class RecordingService : Service() {
                     bytes[i * 2 + 1] = (v shr 8).toByte()
                 }
                 raf.write(bytes, 0, n * 2)
+                // 波形表示用に、この区間の大きさ（RMS）を 0〜1 にして出す
+                var sq = 0.0
+                for (i in 0 until n) sq += buf[i].toDouble() * buf[i]
+                RecordingState.level.value = (Math.sqrt(sq / n) / 6000.0).toFloat().coerceIn(0f, 1f)
                 samplesWritten += n
 
                 val sec = samplesWritten / rate
@@ -200,6 +204,7 @@ class RecordingService : Service() {
             notice = "録音中にエラーが起きたため停止しました: ${e.message}"
         } finally {
             stopRequested = true // 録音中の文字起こしにも終わりを知らせる
+            RecordingState.level.value = 0f
             try { rec.stop() } catch (_: Exception) {}
             rec.release()
             // 終了処理: 最後のヘッダー書き直し、finished への更新

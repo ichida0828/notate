@@ -65,7 +65,7 @@ object DiarizeJobs {
 
     /** モデルが入っていれば null、無ければ画面に出す案内。 */
     fun modelMissingMessage(context: Context): String? =
-        if (DiarModels.allExist(context)) null else "話者の区別モデルを入れてください（設定の「話者の区別モデル」から）"
+        if (DiarModels.allExist(context)) null else "話者の区別モデルを入れてください（設定の「モデルの管理」から）"
 
     /**
      * 会議の録音で、文字起こしが済んでいて、まだ区別していなければ自動で始める。

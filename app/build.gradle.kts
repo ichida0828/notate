@@ -28,8 +28,8 @@ android {
         applicationId = "app.lecturetranscriber"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7.0$isaSuffix"
+        versionCode = 8
+        versionName = "0.8.0$isaSuffix"
         buildConfigField("String", "GGML_ARM_ARCH", "\"$ggmlArmArch\"")
         resourceConfigurations += listOf("ja", "en")
 

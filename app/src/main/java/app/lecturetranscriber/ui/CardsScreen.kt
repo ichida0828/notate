@@ -1,7 +1,11 @@
 package app.lecturetranscriber.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,7 +87,7 @@ fun CardsScreen(id: String, dir: File, hasTranscript: Boolean, onBack: () -> Uni
     val known = cards.count { it.known == true }
     val notYet = cards.count { it.known == false }
 
-    Column(Modifier.systemBarsPadding().fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.systemBarsPadding().fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { if (reviewing) reviewing = false else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
             Text("単語カード", style = MaterialTheme.typography.titleLarge)
@@ -94,15 +97,18 @@ fun CardsScreen(id: String, dir: File, hasTranscript: Boolean, onBack: () -> Uni
             if (pos < queue.size) {
                 val idx = queue[pos]
                 val c = cards[idx]
-                Text("${pos + 1} / ${queue.size}", style = MaterialTheme.typography.labelMedium)
-                Card(
+                Text("${pos + 1} / ${queue.size}", style = MaterialTheme.typography.labelMedium.tabularNumbers(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Surface(
                     Modifier.fillMaxWidth().heightIn(min = 220.dp).clickable { revealed = true },
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
-                    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("問い", style = MaterialTheme.typography.labelSmall)
+                    Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("問い", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(c.q, style = MaterialTheme.typography.titleMedium)
                         if (revealed) {
-                            Text("答え", style = MaterialTheme.typography.labelSmall)
+                            Text("答え", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(c.a, style = MaterialTheme.typography.bodyLarge)
                         } else {
                             Text("タップして答えを見る", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -159,12 +165,21 @@ fun CardsScreen(id: String, dir: File, hasTranscript: Boolean, onBack: () -> Uni
                 Button(onClick = { startReview(onlyUnknown = false) }) { Text("復習する") }
                 OutlinedButton(onClick = { startReview(onlyUnknown = true) }, enabled = known < cards.size) { Text("覚えていないものだけ") }
             }
-            OutlinedButton(onClick = { save(cards.map { it.copy(known = null) }) }) { Text("判定をリセット") }
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = { save(cards.map { it.copy(known = null) }) }) { Text("判定をリセット") }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 for (c in cards) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     val mark = when (c.known) { true -> "覚えた"; false -> "まだ"; null -> "" }
-                    Text("Q. ${c.q}　$mark", style = MaterialTheme.typography.bodyMedium)
-                    Text("A. ${c.a}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Q. ${c.q}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            if (mark.isNotEmpty()) Text(
+                                mark, style = MaterialTheme.typography.labelSmall,
+                                color = if (c.known == true) AppTheme.colors.done else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text("A. ${c.a}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }

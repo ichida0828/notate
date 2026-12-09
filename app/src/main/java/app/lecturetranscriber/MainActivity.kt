@@ -5,20 +5,24 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import app.lecturetranscriber.RecordingState
+import app.lecturetranscriber.ui.AppTheme
 import app.lecturetranscriber.ui.DetailScreen
 import app.lecturetranscriber.ui.HomeScreen
+import app.lecturetranscriber.ui.RecordingScreen
 import app.lecturetranscriber.ui.SettingsScreen
 
-/** 画面の切り替えだけを行う（ホーム／詳しい画面／設定）。 */
+/** 画面の切り替えだけを行う（ホーム／録音中の全画面／詳しい画面／設定）。 */
 class MainActivity : ComponentActivity() {
     /** 通知から開くよう頼まれた録音 ID（画面が受け取ったら null に戻す）。 */
     private val openRequest = mutableStateOf<String?>(null)
@@ -44,12 +48,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 状態バーの文字色を、明るい表示・ダークモードに合わせて自動で切り替える
+        enableEdgeToEdge()
         if (savedInstanceState == null) takeOpenRequest(intent)
         setContent {
-            MaterialTheme {
+            AppTheme {
                 Surface(Modifier.fillMaxSize()) {
                     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
                     var showSettings by rememberSaveable { mutableStateOf(false) }
+                    var showRecording by rememberSaveable { mutableStateOf(false) }
+                    val rec by RecordingState.state.collectAsState()
+                    // 録音を始めたら全画面を自動で開き、止まったら自動で閉じる。
+                    // 画面の回転などで作り直されたときは、閉じておいた全画面を勝手に開き直さない
+                    var lastRecording by rememberSaveable { mutableStateOf(false) }
+                    LaunchedEffect(rec.recording) {
+                        if (rec.recording == lastRecording) return@LaunchedEffect
+                        lastRecording = rec.recording
+                        if (rec.recording) {
+                            detailId = null
+                            showSettings = false
+                        }
+                        showRecording = rec.recording
+                    }
                     val open by openRequest
                     val startRecording by startRecordingRequest
                     LaunchedEffect(startRecording) {
@@ -67,16 +87,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    BackHandler(enabled = detailId != null || showSettings) {
+                    BackHandler(enabled = !showRecording && (detailId != null || showSettings)) {
                         detailId = null
                         showSettings = false
                     }
                     when {
+                        showRecording && rec.recording -> RecordingScreen(onClose = { showRecording = false })
                         showSettings -> SettingsScreen(onBack = { showSettings = false })
                         detailId != null -> DetailScreen(id = detailId!!, onBack = { detailId = null })
                         else -> HomeScreen(
                             onOpenDetail = { detailId = it },
                             onOpenSettings = { showSettings = true },
+                            onOpenRecording = { showRecording = true },
                             startRecordingRequest = startRecording,
                             onStartRecordingHandled = { startRecordingRequest.value = false },
                         )

@@ -1,90 +1,125 @@
 package app.lecturetranscriber.ui
 
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.TextButton
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lecturetranscriber.AppSettings
 import app.lecturetranscriber.CompatCheck
+import app.lecturetranscriber.CpuInfo
 import app.lecturetranscriber.DiarizeJobs
 import app.lecturetranscriber.DiarizeState
-import app.lecturetranscriber.SilenceDetector
-import app.lecturetranscriber.SilenceRange
-import app.lecturetranscriber.SilenceStore
-import app.lecturetranscriber.SpeakerData
-import app.lecturetranscriber.Speakers
-import app.lecturetranscriber.CpuInfo
 import app.lecturetranscriber.ExportKind
 import app.lecturetranscriber.Exporter
-import app.lecturetranscriber.PhotoEntry
-import app.lecturetranscriber.PhotoMark
-import app.lecturetranscriber.PhotoStore
+import app.lecturetranscriber.Glossary
+import app.lecturetranscriber.GlossaryStore
 import app.lecturetranscriber.JobState
 import app.lecturetranscriber.LlmJobState
 import app.lecturetranscriber.LlmJobs
 import app.lecturetranscriber.ModelStore
+import app.lecturetranscriber.PhotoEntry
+import app.lecturetranscriber.PhotoMark
+import app.lecturetranscriber.PhotoStore
 import app.lecturetranscriber.RecordingEntry
 import app.lecturetranscriber.RecordingState
 import app.lecturetranscriber.RecordingStore
 import app.lecturetranscriber.SessionInfo
 import app.lecturetranscriber.SessionStore
+import app.lecturetranscriber.SilenceDetector
+import app.lecturetranscriber.SilenceRange
+import app.lecturetranscriber.SilenceStore
+import app.lecturetranscriber.SpeakerData
+import app.lecturetranscriber.Speakers
 import app.lecturetranscriber.TranscriptFormat
 import app.lecturetranscriber.TranscriptItem
 import app.lecturetranscriber.TranscriptItems
@@ -101,6 +136,12 @@ private val SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 /** ユーザーが手でスクロールしたあと、自動スクロールを止める時間 */
 private const val AUTO_SCROLL_PAUSE_MS = 5_000L
 
+private val TAB_LABELS = listOf("本文", "要約", "写真", "質問")
+private const val TAB_BODY = 0
+private const val TAB_SUMMARY = 1
+private const val TAB_PHOTOS = 2
+private const val TAB_ASK = 3
+
 /** 詳しい画面（録音 1 件）。文字起こしの実行は [TranscriptionJobs] が持つので、離れても続く。 */
 @Composable
 fun DetailScreen(id: String, onBack: () -> Unit) {
@@ -115,7 +156,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     val llm = llmJobs[id] ?: LlmJobState()
     val diarJobs by DiarizeJobs.states.collectAsState()
     val diar = diarJobs[id] ?: DiarizeState()
-    // 「ask」「cards」「glossary」のとき、その画面を全面に出す
+    // 「cards」「glossary」のとき、その画面を全面に出す
     var sub by rememberSaveable(id) { mutableStateOf<String?>(null) }
 
     val dir = remember(id) { File(RecordingStore.root(context), id) }
@@ -136,6 +177,8 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
     var speakerData by remember { mutableStateOf<SpeakerData?>(null) }
     var renameSpeaker by remember { mutableStateOf<Int?>(null) }
     var showSpeakerCount by remember { mutableStateOf(false) }
+    var tab by rememberSaveable(id) { mutableStateOf(TAB_BODY) }
+    val askState = rememberAskState(id)
 
     val photoActions = rememberPhotoActions(onAdded = { reloadTick++ }, onError = { message = it })
 
@@ -326,8 +369,8 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
         }
     }
     // 今の行へ自動スクロール（手で動かしたあとの 5 秒は止める）
-    LaunchedEffect(currentItem, playing) {
-        if (!playing || currentItem < 0) return@LaunchedEffect
+    LaunchedEffect(currentItem, playing, tab) {
+        if (tab != TAB_BODY || !playing || currentItem < 0) return@LaunchedEffect
         if (SystemClock.elapsedRealtime() - lastUserScrollAt < AUTO_SCROLL_PAUSE_MS) return@LaunchedEffect
         programmaticScroll = true
         try {
@@ -344,322 +387,364 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
                 Text("録音", style = MaterialTheme.typography.titleLarge)
             }
-            Text(if (loaded) "この録音は見つかりません" else "読み込み中…")
+            Text(if (loaded) "この録音は見つかりません" else "読み込み中…", modifier = Modifier.padding(horizontal = 4.dp))
         }
         return
     }
     val info = e.info
 
     when (sub) {
-        "ask" -> { AskScreen(id, hasTranscript = e.hasTranscript, onBack = { sub = null }); return }
         "cards" -> { CardsScreen(id, dir, hasTranscript = e.hasTranscript, onBack = { sub = null }); return }
         "glossary" -> { GlossaryScreen(info.course, onBack = { sub = null; reloadTick++ }); return }
     }
 
-    Column(Modifier.systemBarsPadding().fillMaxSize()) {
-      LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp)) {
-        item {
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
-            Text(info.displayTitle(), style = MaterialTheme.typography.titleLarge)
-        }
+    val colors = MaterialTheme.colorScheme
+    val dim = colors.onSurfaceVariant
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val canUseLlm = !recordingNow && info.isFinished
+    val marks = remember(bookmarksMs, durationMs) { markFractions(bookmarksMs, durationMs) }
+    val starredLines = remember(lines, bookmarksMs) {
+        if (lines.isEmpty()) emptySet() else bookmarksMs.map { TranscriptItems.currentLine(lines, it).coerceAtLeast(0) }.toSet()
+    }
 
-
-        if (info.course.isNotBlank()) Text("科目: ${info.course}", style = MaterialTheme.typography.titleSmall)
-        // 種類（講義／会議）。会議にすると、文字起こしのあとに話者を自動で区別する
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("種類", style = MaterialTheme.typography.titleSmall)
+    Column(Modifier.systemBarsPadding().imePadding().fillMaxSize().background(colors.background)) {
+        DetailTopBar(title = info.displayTitle(), onBack = onBack) { close ->
+            DropdownMenuItem(
+                text = { Text("名前と科目を編集") },
+                enabled = !recordingNow,
+                onClick = {
+                    close()
+                    scope.launch {
+                        courses = withContext(Dispatchers.IO) { RecordingStore.courses(RecordingStore.list(RecordingStore.root(context))) }
+                        showEdit = true
+                    }
+                },
+            )
             for ((kind, label) in listOf(SessionInfo.KIND_LECTURE to "講義", SessionInfo.KIND_MEETING to "会議")) {
-                FilterChip(
-                    selected = info.kind == kind,
+                DropdownMenuItem(
+                    text = { Text("種類: $label") },
+                    enabled = !recordingNow,
+                    leadingIcon = if (info.kind == kind) ({ Icon(Icons.Default.Check, contentDescription = "選択中") }) else null,
                     onClick = {
+                        close()
                         scope.launch {
                             withContext(Dispatchers.IO) { RecordingStore.updateKind(dir, kind) }
                             reloadTick++
                             if (kind == SessionInfo.KIND_MEETING) withContext(Dispatchers.IO) { DiarizeJobs.maybeAutoStart(context, id) }
                         }
                     },
-                    enabled = !recordingNow,
-                    label = { Text(label) },
                 )
             }
-        }
-        Text(
-            "${SessionInfo.formatDateTime(info.startedAtMs)}　長さ ${TranscriptFormat.formatDuration(if (recordingNow) rec.elapsedSec.toDouble() else info.durationSec)}",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        if (recordingNow) {
-            Text(
-                "録音中です。再生・編集・要約・書き出し・削除は、録音を止めてからできます。本文は録音しながら追記されます（写真は撮れます）",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+            HorizontalDivider(color = colors.outlineVariant)
+            DropdownMenuItem(
+                text = { Text("書き出し") },
+                enabled = canUseLlm,
+                onClick = { close(); exportMessage = null; showExport = true },
             )
-        }
-        if (bookmarksMs.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("★", style = MaterialTheme.typography.bodySmall)
-                for (b in bookmarksMs) {
-                    Text(
-                        TranscriptFormat.formatHms(b),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable(enabled = player != null) { seekTo(b, play = true) }.padding(vertical = 4.dp),
-                    )
-                }
-            }
-        }
-        playError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-
-        // 板書写真
-        Text("写真", style = MaterialTheme.typography.titleMedium)
-        PhotoAddButton(photoActions, id)
-        if (photos.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (p in photos) {
-                    PhotoThumb(PhotoStore.file(dir, p.name), photoTimeLabel(p.ms), 88.dp) { viewerName = p.name }
-                }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
+            DropdownMenuItem(
+                text = { Text("用語集を編集") },
+                enabled = canUseLlm,
+                onClick = { close(); sub = "glossary" },
+            )
+            DropdownMenuItem(
+                text = { Text("用語集で直す") },
+                enabled = canUseLlm && e.hasTranscript && !job.running && !otherBusy,
                 onClick = {
-                    scope.launch {
-                        courses = withContext(Dispatchers.IO) { RecordingStore.courses(RecordingStore.list(RecordingStore.root(context))) }
-                        showEdit = true
+                    close()
+                    val name = info.course.ifBlank { Glossary.COMMON }
+                    val n = GlossaryStore.applyToRecording(dir, GlossaryStore.read(context, name))
+                    exportMessage = if (n > 0) "${n} 件を置き換えました（元の本文は transcript.orig.txt に残しました）" else "置き換える語はありませんでした"
+                    if (n > 0) reloadTick++
+                },
+            )
+            HorizontalDivider(color = colors.outlineVariant)
+            val deletable = !recordingNow && !job.running && info.isFinished
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("削除", color = if (deletable) colors.error else Color.Unspecified)
+                        if (recordingNow || job.running) {
+                            Text("録音中・文字起こし中は削除できません", style = MaterialTheme.typography.bodySmall, color = dim)
+                        }
                     }
                 },
-                enabled = !recordingNow,
-            ) { Text("名前と科目を編集") }
-            OutlinedButton(
-                onClick = { exportMessage = null; showExport = true },
-                enabled = !recordingNow && info.isFinished,
-            ) { Text("書き出し") }
-        }
-        exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-
-        // 文字起こしの操作
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val label = when {
-                info.transcribed -> "やり直す"
-                info.transcribedSamples > 0 -> "続きから"
-                else -> "文字起こし"
-            }
-            Button(
-                onClick = {
-                    message = null
-                    if (!TranscriptionJobs.start(context, id)) message = "ほかの文字起こしか録音が動いています"
-                },
-                enabled = info.isFinished && !job.running && !otherBusy && modelExists && compatError == null,
-            ) { Text(label) }
-            if (job.running) OutlinedButton(onClick = { TranscriptionJobs.cancel(id) }) { Text("中止") }
-        }
-        if (!modelExists) Text("文字起こしのモデルがありません。設定から入れてください", color = MaterialTheme.colorScheme.error)
-        compatError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (otherBusy) Text("ほかの文字起こしか録音が動いているため、今は始められません", style = MaterialTheme.typography.bodySmall)
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
-        if (job.running) {
-            val p = job.progress
-            if (p != null) {
-                Text(
-                    "進捗: %s / %s（ブロック %d 完了）　%.1f倍速".format(
-                        TranscriptFormat.formatDuration(p.doneSec), TranscriptFormat.formatDuration(p.totalSec), p.blockIndex, p.speedX,
-                    ),
-                )
-                LinearProgressIndicator(progress = { (p.doneSec / p.totalSec).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            } else {
-                Text("文字起こし中（モデルを読み込み、最初のブロックを処理しています）")
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-        }
-        job.summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        job.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
-        // 言語モデルを使う機能（要約・質問・カード）と用語集
-        if (!recordingNow && info.isFinished) {
-            SummarySection(id, dir, info.kind, hasTranscript = e.hasTranscript)
-            Text("質問とカード", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { sub = "ask" }) { Text("この録音に質問する") }
-                OutlinedButton(onClick = { sub = "cards" }) { Text("単語カード") }
-            }
-            GlossarySection(
-                dir, info.course, hasTranscript = e.hasTranscript, busy = job.running || otherBusy,
-                onEdit = { sub = "glossary" }, onApplied = { reloadTick++ },
+                enabled = deletable,
+                onClick = { close(); showDelete = true },
             )
         }
-
-        // 話者（会議の録音だけ）
-        if (!recordingNow && info.isFinished && (info.isMeeting || speakerData != null)) {
-            DiarizeSection(
-                info = info,
-                state = diar,
-                data = speakerData,
-                hasTranscript = e.hasTranscript,
-                busy = job.running || otherBusy,
-                modelMissing = DiarizeJobs.modelMissingMessage(context),
-                onStart = { message = null; if (!DiarizeJobs.start(context, id)) message = "ほかの処理が動いています" },
-                onStartWithCount = { showSpeakerCount = true },
-                onCancel = { DiarizeJobs.cancel(id) },
-                onRename = { renameSpeaker = it },
-            )
+        DetailTabs(selected = tab, onSelect = { tab = it })
+        message?.let {
+            Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+        }
+        exportMessage?.takeIf { !showExport }?.let {
+            Text(it, color = dim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
         }
 
-        // 本文
-        Text("文字起こし", style = MaterialTheme.typography.titleMedium)
-        if (bodyText.isEmpty()) {
-            Text("まだありません", style = MaterialTheme.typography.bodySmall)
-        } else {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(bodyText)) }) { Text("コピー") }
-                OutlinedButton(
-                    onClick = {
-                        val send = Intent(Intent.ACTION_SEND)
-                            .setType("text/plain")
-                            .putExtra(Intent.EXTRA_SUBJECT, info.displayTitle())
-                            .putExtra(Intent.EXTRA_TEXT, bodyText)
-                        context.startActivity(Intent.createChooser(send, "共有"))
-                    },
-                ) { Text("共有") }
-            }
-        }
-          }
-        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (tab) {
+                TAB_BODY -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    item {
+                        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                listOf(
+                                    info.course.takeIf { it.isNotBlank() },
+                                    SessionInfo.formatDateTime(info.startedAtMs),
+                                    "長さ ${TranscriptFormat.formatDuration(if (recordingNow) rec.elapsedSec.toDouble() else info.durationSec)}",
+                                ).filterNotNull().joinToString("・"),
+                                style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                color = dim,
+                            )
+                            if (recordingNow) {
+                                Text(
+                                    "録音中です。再生・編集・要約・書き出し・削除は、録音を止めてからできます。本文は録音しながら追記されます（写真は撮れます）",
+                                    style = MaterialTheme.typography.bodySmall, color = colors.primary,
+                                )
+                            }
 
-        itemsIndexed(items) { _, item ->
-            when (item) {
-                is TranscriptItem.Mark -> Text(
-                    "★ " + TranscriptFormat.formatHms(item.ms),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = player != null) { seekTo(item.ms, play = true) }.padding(vertical = 4.dp),
-                )
-                is TranscriptItem.Photo -> Text(
-                    "📷 " + TranscriptFormat.formatHms(item.ms),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.fillMaxWidth().clickable { viewerName = item.name }.padding(vertical = 4.dp),
-                )
-                is TranscriptItem.Line -> {
-                    val isCurrent = item.index == currentLine
-                    // 話者が変わる行の前に、話者名の小さな見出し（タップで名前の付け替え）
-                    val spk = lineSpeakers?.getOrNull(item.index)
-                    if (spk != null && (item.index == 0 || lineSpeakers?.getOrNull(item.index - 1) != spk)) {
+                            // 文字起こしの操作
+                            val trLabel = when {
+                                info.transcribed -> "やり直す"
+                                info.transcribedSamples > 0 -> "続きから"
+                                else -> "文字起こし"
+                            }
+                            val canTranscribe = info.isFinished && !job.running && !otherBusy && modelExists && compatError == null
+                            val startTranscribe = {
+                                message = null
+                                if (!TranscriptionJobs.start(context, id)) message = "ほかの文字起こしか録音が動いています"
+                            }
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (bodyText.isEmpty() && !job.running) {
+                                    Button(onClick = startTranscribe, enabled = canTranscribe) { Text(trLabel) }
+                                } else {
+                                    OutlinedButton(onClick = startTranscribe, enabled = canTranscribe) { Text(trLabel) }
+                                }
+                                if (job.running) TextButton(onClick = { TranscriptionJobs.cancel(id) }) { Text("中止") }
+                                if (bodyText.isNotEmpty()) {
+                                    TextButton(onClick = { clipboard.setText(AnnotatedString(bodyText)) }) { Text("コピー") }
+                                    TextButton(
+                                        onClick = {
+                                            val send = Intent(Intent.ACTION_SEND)
+                                                .setType("text/plain")
+                                                .putExtra(Intent.EXTRA_SUBJECT, info.displayTitle())
+                                                .putExtra(Intent.EXTRA_TEXT, bodyText)
+                                            context.startActivity(Intent.createChooser(send, "共有"))
+                                        },
+                                    ) { Text("共有") }
+                                }
+                            }
+                            if (!modelExists) Text("文字起こしのモデルがありません。設定から入れてください", color = colors.error, style = MaterialTheme.typography.bodySmall)
+                            compatError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
+                            if (otherBusy) Text("ほかの文字起こしか録音が動いているため、今は始められません", style = MaterialTheme.typography.bodySmall, color = dim)
+
+                            if (job.running) {
+                                val p = job.progress
+                                if (p != null) {
+                                    Text(
+                                        "進捗: %s / %s（ブロック %d 完了）　%.1f倍速".format(
+                                            TranscriptFormat.formatDuration(p.doneSec), TranscriptFormat.formatDuration(p.totalSec), p.blockIndex, p.speedX,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.tabularNumbers(),
+                                    )
+                                    LinearProgressIndicator(progress = { (p.doneSec / p.totalSec).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    Text("文字起こし中（モデルを読み込み、最初のブロックを処理しています）", style = MaterialTheme.typography.bodySmall)
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                }
+                            }
+                            job.summary?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = dim) }
+                            job.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
+
+                            // 話者（会議の録音だけ）
+                            if (!recordingNow && info.isFinished && (info.isMeeting || speakerData != null)) {
+                                HorizontalDivider(color = colors.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
+                                DiarizeSection(
+                                    info = info,
+                                    state = diar,
+                                    data = speakerData,
+                                    hasTranscript = e.hasTranscript,
+                                    busy = job.running || otherBusy,
+                                    modelMissing = DiarizeJobs.modelMissingMessage(context),
+                                    onStart = { message = null; if (!DiarizeJobs.start(context, id)) message = "ほかの処理が動いています" },
+                                    onStartWithCount = { showSpeakerCount = true },
+                                    onCancel = { DiarizeJobs.cancel(id) },
+                                    onRename = { renameSpeaker = it },
+                                )
+                                HorizontalDivider(color = colors.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))
+                            }
+                            if (bodyText.isEmpty()) Text("文字起こしはまだありません", style = MaterialTheme.typography.bodySmall, color = dim)
+                        }
+                    }
+
+                    itemsIndexed(items) { _, item ->
+                        when (item) {
+                            is TranscriptItem.Mark -> Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .clickable(enabled = player != null) { seekTo(item.ms, play = true) }
+                                    .padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text("★", style = MaterialTheme.typography.labelSmall, color = AppTheme.colors.record)
+                                Text(TranscriptFormat.formatHms(item.ms), style = MaterialTheme.typography.labelSmall.tabularNumbers(), color = AppTheme.colors.record)
+                            }
+                            is TranscriptItem.Photo -> Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .clickable { viewerName = item.name }
+                                    .padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text("写真", style = MaterialTheme.typography.labelSmall, color = colors.primary)
+                                Text(TranscriptFormat.formatHms(item.ms), style = MaterialTheme.typography.labelSmall.tabularNumbers(), color = dim)
+                            }
+                            is TranscriptItem.Line -> {
+                                val isCurrent = item.index == currentLine
+                                // 一度も再生していないときは、全部ふつうの濃さ。再生中・一時停止中は、いまの文だけ濃く
+                                val played = currentLine >= 0
+                                val dimmed = played && !isCurrent
+                                val spk = lineSpeakers?.getOrNull(item.index)
+                                val hasSpeakers = lineSpeakers != null
+                                if (spk != null && speakerRunStarts(lineSpeakers, item.index)) {
+                                    val name = speakerData?.nameOf(spk) ?: Speakers.defaultName(spk)
+                                    Row(
+                                        Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clip(MaterialTheme.shapes.small)
+                                            .clickable { renameSpeaker = spk },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        SpeakerAvatar(name)
+                                        Text(name, style = MaterialTheme.typography.labelMedium, color = dim)
+                                    }
+                                }
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .clickable(enabled = player != null) { seekTo(item.line.startMs, play = true) }
+                                        .padding(start = if (hasSpeakers) 48.dp else 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            TranscriptFormat.formatClock(item.line.startMs),
+                                            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                                            color = when {
+                                                isCurrent -> colors.primary
+                                                dimmed -> AppTheme.colors.dimText
+                                                else -> dim
+                                            },
+                                        )
+                                        if (item.index in starredLines) {
+                                            Text("★", style = MaterialTheme.typography.labelSmall, color = AppTheme.colors.record)
+                                        }
+                                    }
+                                    Text(
+                                        item.line.text,
+                                        style = if (isCurrent) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else null,
+                                        color = if (dimmed) AppTheme.colors.dimText else colors.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TAB_SUMMARY -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
+                    if (canUseLlm) {
+                        SummarySection(id, dir, info.kind, hasTranscript = e.hasTranscript)
+                    } else {
                         Text(
-                            speakerData?.nameOf(spk) ?: Speakers.defaultName(spk),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = speakerColor(spk),
-                            modifier = Modifier.fillMaxWidth().clickable { renameSpeaker = spk }.padding(start = 4.dp, top = 10.dp, bottom = 2.dp),
+                            if (recordingNow) "録音を止めてから使えます" else "録音が終わってから使えます",
+                            style = MaterialTheme.typography.bodyMedium, color = dim,
                         )
                     }
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .background(if (isCurrent) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                            .clickable(enabled = player != null) { seekTo(item.line.startMs, play = true) }
-                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                }
+
+                TAB_PHOTOS -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val cell = (maxWidth - 56.dp) / 3
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                PhotoAddButton(photoActions, id, label = "写真を追加")
+                                Text(
+                                    if (photos.isEmpty()) "写真はまだありません" else "${photos.size} 枚",
+                                    style = MaterialTheme.typography.bodySmall, color = dim,
+                                )
+                            }
+                        }
+                        items(photos, key = { it.name }) { p ->
+                            PhotoThumb(PhotoStore.file(dir, p.name), photoTimeLabel(p.ms), cell) { viewerName = p.name }
+                        }
+                    }
+                }
+
+                else -> Column(Modifier.fillMaxSize()) {
+                    if (canUseLlm) {
+                        Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(onClick = { sub = "cards" }) { Text("単語カード") }
+                        }
+                        HorizontalDivider(color = colors.outlineVariant)
+                        AskPanel(id, hasTranscript = e.hasTranscript, state = askState, modifier = Modifier.weight(1f))
+                    } else {
                         Text(
-                            TranscriptFormat.formatClock(item.line.startMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.width(60.dp),
-                        )
-                        Text(
-                            item.line.text,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
+                            if (recordingNow) "録音を止めてから使えます" else "録音が終わってから使えます",
+                            style = MaterialTheme.typography.bodyMedium, color = dim,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                         )
                     }
                 }
             }
         }
 
-        item {
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedButton(
-            onClick = { showDelete = true },
-            enabled = !recordingNow && !job.running && info.isFinished,
-        ) { Text("削除", color = MaterialTheme.colorScheme.error) }
-        if (recordingNow || job.running) {
-            Text("録音中・文字起こし中の録音は削除できません", style = MaterialTheme.typography.bodySmall)
-        }
-        Text("", Modifier.padding(16.dp))
-          }
-        }
-      }
-
-      // 再生の操作（再生できるときだけ）
-      val mp = player
-      if (mp != null) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            val total = maxOf(durationMs, 1L).toFloat()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(TranscriptFormat.formatClock(if (dragging) dragValue.toLong() else positionMs), style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    value = (if (dragging) dragValue else positionMs.toFloat()).coerceIn(0f, total),
-                    onValueChange = {
-                        dragging = true
-                        dragValue = it
-                    },
-                    onValueChangeFinished = {
-                        seekTo(dragValue.toLong())
-                        dragging = false
-                    },
-                    valueRange = 0f..total,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+        // 再生の操作（再生できるときだけ。キーボードが出ている間は隠す）
+        val mp = player
+        if (mp != null) {
+            if (!imeVisible) {
+                val total = maxOf(durationMs, 1L)
+                PlayerBar(
+                    playing = playing,
+                    durationMs = durationMs,
+                    shownMs = if (dragging) dragValue.toLong() else positionMs,
+                    marks = marks,
+                    speed = speed,
+                    skipSilence = skipSilence,
+                    silenceBusy = silenceBusy,
+                    silenceRanges = silenceRanges,
+                    onTogglePlay = { togglePlay() },
+                    onSkip = { seekTo(positionMs + it) },
+                    onPreview = { dragging = true; dragValue = it * total },
+                    onCommit = { seekTo((it * total).toLong()); dragging = false },
+                    onTap = { seekTo((it * total).toLong()) },
+                    onSpeed = { speed = it; if (playing) applySpeed(mp) },
+                    onSkipSilence = { skipSilence = it; AppSettings.setSkipSilence(context, it) },
                 )
-                Text(TranscriptFormat.formatClock(durationMs), style = MaterialTheme.typography.labelMedium)
             }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(onClick = { seekTo(positionMs - 10_000) }) { Text("-10秒") }
-                Button(onClick = { togglePlay() }) { Text(if (playing) "一時停止" else "再生") }
-                OutlinedButton(onClick = { seekTo(positionMs + 10_000) }) { Text("+10秒") }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(
-                    checked = skipSilence,
-                    onCheckedChange = {
-                        skipSilence = it
-                        AppSettings.setSkipSilence(context, it)
-                    },
-                )
-                Text("無音を飛ばす", style = MaterialTheme.typography.bodyMedium)
-                val r = silenceRanges
-                when {
-                    !skipSilence -> Unit
-                    silenceBusy -> Text("解析中…", style = MaterialTheme.typography.bodySmall)
-                    r != null -> Text(
-                        "（${r.size} か所・約 ${TranscriptFormat.formatDuration(SilenceDetector.totalSkippedMs(r) / 1000.0)} を飛ばします）",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (v in SPEEDS) {
-                    FilterChip(
-                        selected = speed == v,
-                        onClick = {
-                            speed = v
-                            if (playing) applySpeed(mp)
-                        },
-                        label = { Text("${v}x") },
-                    )
+        } else {
+            playError?.let {
+                Column(Modifier.fillMaxWidth().background(colors.surfaceVariant)) {
+                    HorizontalDivider(color = colors.outlineVariant)
+                    Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
                 }
             }
         }
-      }
     }
 
     viewerName?.let { name ->
         val p = photos.firstOrNull { it.name == name }
         PhotoViewer(
             file = PhotoStore.file(dir, name),
-            title = "📷 " + photoTimeLabel(p?.ms),
+            title = photoTimeLabel(p?.ms),
             onClose = { viewerName = null },
             onDelete = {
                 viewerName = null
@@ -678,7 +763,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                 Column {
                     for (k in ExportKind.entries) {
                         Row(
-                            Modifier.fillMaxWidth().clickable(enabled = !exporting) { exportKind = k },
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !exporting) { exportKind = k },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(selected = exportKind == k, onClick = { exportKind = k }, enabled = !exporting)
@@ -693,12 +778,13 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                             ExportKind.ZIP -> "Markdown・音声・写真をまとめた ZIP"
                         },
                         style = MaterialTheme.typography.bodySmall,
+                        color = dim,
                     )
                     if (exporting) {
                         Text("書き出し中…", style = MaterialTheme.typography.bodySmall)
                         LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
                     }
-                    exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                    exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error) }
                 }
             },
             confirmButton = {
@@ -756,7 +842,7 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
             },
         )
     }
-    if (showEdit && e != null) {
+    if (showEdit) {
         EditMetaDialog(
             initialTitle = e.info.title,
             initialCourse = e.info.course,
@@ -783,5 +869,198 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
                 }
             },
         )
+    }
+}
+
+/** 上部: 「←」・録音の名前（1 行）・右に「︙」メニュー。 */
+@Composable
+private fun DetailTopBar(title: String, onBack: () -> Unit, menu: @Composable (close: () -> Unit) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+        )
+        Box {
+            IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = "メニュー") }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu { open = false } }
+        }
+    }
+}
+
+/** タブ（本文｜要約｜写真｜質問）。選択中は青い下線と青い文字。 */
+@Composable
+private fun DetailTabs(selected: Int, onSelect: (Int) -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            TAB_LABELS.forEachIndexed { i, label ->
+                val sel = i == selected
+                Box(
+                    Modifier.weight(1f).height(48.dp).selectable(selected = sel, role = Role.Tab, onClick = { onSelect(i) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (sel) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.primary))
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+private val RoundButton = RoundedCornerShape(50)
+
+/** 画面の下に固定する再生バー。細い進み具合の線（★の位置に赤い印）と、10 秒戻る・再生/一時停止・10 秒進む・速度。 */
+@Composable
+private fun PlayerBar(
+    playing: Boolean,
+    durationMs: Long,
+    shownMs: Long,
+    marks: List<Float>,
+    speed: Float,
+    skipSilence: Boolean,
+    silenceBusy: Boolean,
+    silenceRanges: List<SilenceRange>?,
+    onTogglePlay: () -> Unit,
+    onSkip: (Long) -> Unit,
+    onPreview: (Float) -> Unit,
+    onCommit: (Float) -> Unit,
+    onTap: (Float) -> Unit,
+    onSpeed: (Float) -> Unit,
+    onSkipSilence: (Boolean) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val fraction = (shownMs.toFloat() / maxOf(durationMs, 1L)).coerceIn(0f, 1f)
+    var speedOpen by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(colors.surfaceVariant)) {
+        HorizontalDivider(color = colors.outlineVariant)
+        SeekBar(fraction, marks, onPreview, onCommit, onTap, Modifier.padding(horizontal = 14.dp))
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${TranscriptFormat.formatClock(shownMs)} / ${TranscriptFormat.formatClock(durationMs)}",
+                style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.weight(1f),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    Modifier.size(48.dp).clip(RoundButton).clickable(role = Role.Button, onClick = { onSkip(-10_000) })
+                        .semantics { contentDescription = "10秒戻る" },
+                    contentAlignment = Alignment.Center,
+                ) { Text("−10", style = MaterialTheme.typography.labelLarge.tabularNumbers(), color = colors.onSurface) }
+                Box(
+                    Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(colors.onSurface)
+                        .clickable(role = Role.Button, onClick = onTogglePlay)
+                        .semantics { contentDescription = if (playing) "一時停止" else "再生" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (playing) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            repeat(2) { Box(Modifier.size(width = 4.dp, height = 16.dp).clip(RoundedCornerShape(1.dp)).background(colors.surface)) }
+                        }
+                    } else {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = colors.surface, modifier = Modifier.size(28.dp))
+                    }
+                }
+                Box(
+                    Modifier.size(48.dp).clip(RoundButton).clickable(role = Role.Button, onClick = { onSkip(10_000) })
+                        .semantics { contentDescription = "10秒進む" },
+                    contentAlignment = Alignment.Center,
+                ) { Text("+10", style = MaterialTheme.typography.labelLarge.tabularNumbers(), color = colors.onSurface) }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                TextButton(onClick = { speedOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("${speed}×", style = MaterialTheme.typography.labelLarge.tabularNumbers(), color = colors.onSurface)
+                }
+                DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                    for (v in SPEEDS) {
+                        DropdownMenuItem(
+                            text = { Text("${v}×", style = MaterialTheme.typography.bodyMedium.tabularNumbers()) },
+                            leadingIcon = if (speed == v) ({ Icon(Icons.Default.Check, contentDescription = "選択中") }) else null,
+                            onClick = { onSpeed(v); speedOpen = false },
+                        )
+                    }
+                    HorizontalDivider(color = colors.outlineVariant)
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text("無音を飛ばす")
+                                val r = silenceRanges
+                                when {
+                                    !skipSilence -> Unit
+                                    silenceBusy -> Text("解析中…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                    r != null -> Text(
+                                        "${r.size} か所・約 ${TranscriptFormat.formatDuration(SilenceDetector.totalSkippedMs(r) / 1000.0)} を飛ばします",
+                                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        },
+                        trailingIcon = { Switch(checked = skipSilence, onCheckedChange = null) },
+                        onClick = { onSkipSilence(!skipSilence) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 細い進み具合の線。青が進んだ分、★の位置に赤い短い縦線。タップ・ドラッグで移動できる。 */
+@Composable
+private fun SeekBar(
+    fraction: Float,
+    marks: List<Float>,
+    onPreview: (Float) -> Unit,
+    onCommit: (Float) -> Unit,
+    onTap: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outline
+    val record = AppTheme.colors.record
+    val previewNow by rememberUpdatedState(onPreview)
+    val commitNow by rememberUpdatedState(onCommit)
+    val tapNow by rememberUpdatedState(onTap)
+    val inset = with(LocalDensity.current) { 6.dp.toPx() }
+    Canvas(
+        modifier.fillMaxWidth().height(48.dp)
+            .semantics { contentDescription = "再生位置" }
+            .pointerInput(inset) {
+                detectTapGestures { off -> tapNow(seekFraction(off.x, size.width.toFloat(), inset)) }
+            }
+            .pointerInput(inset) {
+                var last = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { off -> last = seekFraction(off.x, size.width.toFloat(), inset); previewNow(last) },
+                    onDragEnd = { commitNow(last) },
+                    onDragCancel = { commitNow(last) },
+                ) { change, _ ->
+                    change.consume()
+                    last = seekFraction(change.position.x, size.width.toFloat(), inset)
+                    previewNow(last)
+                }
+            },
+    ) {
+        val cy = size.height / 2
+        val span = size.width - 2 * inset
+        val xNow = inset + span * fraction.coerceIn(0f, 1f)
+        val stroke = 3.dp.toPx()
+        drawLine(track, Offset(inset, cy), Offset(inset + span, cy), strokeWidth = stroke, cap = StrokeCap.Round)
+        if (xNow > inset) drawLine(primary, Offset(inset, cy), Offset(xNow, cy), strokeWidth = stroke, cap = StrokeCap.Round)
+        for (m in marks) {
+            val mx = inset + span * m
+            drawLine(record, Offset(mx, cy - 14.dp.toPx()), Offset(mx, cy - 5.dp.toPx()), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+        }
+        drawCircle(primary, radius = 6.dp.toPx(), center = Offset(xNow, cy))
     }
 }
