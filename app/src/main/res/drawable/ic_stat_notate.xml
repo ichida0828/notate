@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知とクイック設定タイルの小さなアイコン（一色）。アプリのアイコンと同じ形 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M18,34h0a4,4 0,0 1,4 4v20a4,4 0,0 1,-8 0v-20a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M30,20h0a4,4 0,0 1,4 4v48a4,4 0,0 1,-8 0v-48a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M42,30h0a4,4 0,0 1,4 4v28a4,4 0,0 1,-8 0v-28a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M54,40h0a4,4 0,0 1,4 4v8a4,4 0,0 1,-8 0v-8a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M64,44h10a4,4 0,0 1,0 8h-10a4,4 0,0 1,0 -8z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M84,40a8,8 0,1 1,0 16a8,8 0,1 1,0 -16z" />
+</vector>

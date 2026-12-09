@@ -61,7 +61,7 @@ object RecordedNotifier {
 
     private fun base(context: Context, id: String, title: String, text: String): NotificationCompat.Builder =
         NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_notate)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)

@@ -64,7 +64,7 @@ class RecordTileService : TileService() {
     private fun render(rec: RecState) {
         val tile = qsTile ?: return
         tile.label = "録音"
-        tile.icon = Icon.createWithResource(this, android.R.drawable.ic_btn_speak_now)
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_notate)
         tile.state = if (rec.recording) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
             tile.subtitle = when {

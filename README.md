@@ -1,4 +1,4 @@
-# 講義文字起こし（試作）
+# Notate（講義・会議の文字起こし）
 
 Cohere Transcribe 2 Nano（音声認識モデル、GGUF 形式 Q8_0、約 504MB）が Android 端末上で実用的な速さで動くかを測るための試作アプリです。
 [CrispASR](https://github.com/CrispStrobe/CrispASR)（C++ 製の音声認識ライブラリ）を NDK でビルドし、JNI 経由で Kotlin から呼びます。
@@ -216,6 +216,8 @@ adb push cohere-transcribe-2-nano-q8_0.gguf /sdcard/Android/data/app.lecturetran
 ## 画面の作り（v0.8.0）
 
 デザインの方針は `docs/design-plan.md`。
+
+- アプリ名は「Notate」（書き留める）。アイコンは、声の波形がしぼんで 1 本の線（書いた行）になり、先に録音の赤い点が付く絵です（`res/drawable/ic_launcher_*.xml`）。通知とクイック設定タイルにも同じ形の一色版（`ic_stat_notate.xml`）を使います。
 
 - 色は白・灰・黒が基本で、赤は録音と★、青は選択中・進み具合だけに使います。明るさはスマホの設定に合わせ、ダークモードの背景は真っ黒です（`ui/Theme.kt`）。
 - ホーム: 録音を日付ごとに区切った一覧。右下の赤いボタンで録音を始めます。取り込みと設定は右上の「︙」。

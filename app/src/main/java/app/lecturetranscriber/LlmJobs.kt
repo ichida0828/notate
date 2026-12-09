@@ -231,7 +231,10 @@ object LlmJobs {
         launchJob(id, "質問") {
             val src = loadSource(app, id)
             update(id) { it.copy(status = "考えています…") }
-            runAsk(app, id, src, history)
+            val answer = runAsk(app, id, src, history)
+            // 画面を閉じていても会話が残るよう、答えが出たらここで保存する
+            if (answer.isNotBlank()) AskHistory.write(src.dir, history + ChatMessage.assistant(answer))
+            answer
         }
         return true
     }

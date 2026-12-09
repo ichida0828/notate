@@ -319,7 +319,7 @@ class RecordingService : Service() {
         )
         val text = "経過 ${TranscriptFormat.formatDuration(sec.toDouble())}　★$marks"
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_notate)
             .setContentTitle("録音中")
             .setContentText(text)
             .setOngoing(true)

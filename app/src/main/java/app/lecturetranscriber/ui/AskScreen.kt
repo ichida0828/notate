@@ -26,18 +26,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.lecturetranscriber.AskHistory
 import app.lecturetranscriber.ChatMessage
 import app.lecturetranscriber.LlmJobState
 import app.lecturetranscriber.LlmJobs
 import app.lecturetranscriber.LlmKind
+import app.lecturetranscriber.RecordingStore
 import app.lecturetranscriber.TranscriptionJobs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
-/** 「質問」タブの会話の状態。タブを切り替えても消えないよう、詳しい画面が持つ。 */
+/** 「質問」タブの会話の状態。会話は録音ごとに `ask.json` に残り、開いたときに読み戻す。 */
 class AskState {
     val messages = mutableStateListOf<ChatMessage>()
     var input by mutableStateOf("")
@@ -45,20 +52,29 @@ class AskState {
     var error by mutableStateOf<String?>(null)
 }
 
-/** 会話の状態を作り、答えが返ってきたら会話に足す。詳しい画面の最上位で呼ぶ。 */
+/** 会話の状態を作る。保存済みの会話を読み戻し、答えが出たら保存先から読み直す。詳しい画面の最上位で呼ぶ。 */
 @Composable
 fun rememberAskState(id: String): AskState {
+    val context = LocalContext.current
+    val dir = remember(id) { File(RecordingStore.root(context), id) }
     val jobs by LlmJobs.states.collectAsState()
     val llm = jobs[id] ?: LlmJobState()
     val st = remember(id) { AskState() }
     val startSeq = remember(id) { llm.finishedSeq }
+    LaunchedEffect(id) {
+        val saved = withContext(Dispatchers.IO) { AskHistory.read(dir) }
+        if (st.messages.isEmpty()) st.messages.addAll(saved)
+    }
     LaunchedEffect(id, llm.finishedSeq) {
-        if (!st.waiting || llm.finishedSeq == startSeq || llm.running) return@LaunchedEffect
+        if (llm.finishedSeq == startSeq || llm.running || llm.kind != LlmKind.ASK) return@LaunchedEffect
+        val wasWaiting = st.waiting
         st.waiting = false
-        val answer = llm.result
-        if (llm.error == null && !answer.isNullOrBlank()) {
-            st.messages.add(ChatMessage.assistant(answer))
-        } else {
+        if (llm.error == null && !llm.result.isNullOrBlank()) {
+            // 答えは処理の側で保存済み。画面を閉じている間に終わった分も、ここで読み直して出す
+            val saved = withContext(Dispatchers.IO) { AskHistory.read(dir) }
+            st.messages.clear()
+            st.messages.addAll(saved)
+        } else if (wasWaiting) {
             // 失敗・中止: 質問を入力欄に戻す
             st.error = llm.error ?: "答えを得られませんでした"
             if (st.messages.lastOrNull()?.role == "user") {
@@ -69,7 +85,7 @@ fun rememberAskState(id: String): AskState {
     return st
 }
 
-/** 「質問」タブの中身。会話は本人の質問が右、答えが左。会話はこの画面にいる間だけ持つ。 */
+/** 「質問」タブの中身。会話は本人の質問が右、答えが左。 */
 @Composable
 fun AskPanel(id: String, hasTranscript: Boolean, state: AskState, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -80,6 +96,7 @@ fun AskPanel(id: String, hasTranscript: Boolean, state: AskState, modifier: Modi
     val unavailable = llmUnavailableReason()
     val messages = state.messages
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(messages.size, llm.stream) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size)
@@ -89,7 +106,7 @@ fun AskPanel(id: String, hasTranscript: Boolean, state: AskState, modifier: Modi
 
     Column(modifier.fillMaxSize()) {
         Text(
-            "端末内の AI が文字起こしをもとに答えます。間違うことがあります。会話はこの画面を閉じると消えます。",
+            "端末内の AI が文字起こしをもとに答えます。間違うことがあります。会話は録音ごとに残ります。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -172,7 +189,11 @@ fun AskPanel(id: String, hasTranscript: Boolean, state: AskState, modifier: Modi
         }
         if (messages.isNotEmpty() && !asking) {
             TextButton(
-                onClick = { messages.clear(); state.error = null },
+                onClick = {
+                    messages.clear()
+                    state.error = null
+                    scope.launch(Dispatchers.IO) { AskHistory.clear(File(RecordingStore.root(context), id)) }
+                },
                 modifier = Modifier.padding(horizontal = 12.dp),
             ) { Text("会話を消す") }
         }
