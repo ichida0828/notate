@@ -28,8 +28,8 @@ android {
         applicationId = "app.lecturetranscriber"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8.0$isaSuffix"
+        versionCode = 9
+        versionName = "0.9.0$isaSuffix"
         buildConfigField("String", "GGML_ARM_ARCH", "\"$ggmlArmArch\"")
         resourceConfigurations += listOf("ja", "en")
 
@@ -90,6 +90,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // 充電中の自動要約（条件付きの定期実行）。2.10 系は compileSdk 35 で使える
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
 
     testImplementation("junit:junit:4.13.2")
     // Android の org.json はユニットテストでは空実装なので、実物を足す

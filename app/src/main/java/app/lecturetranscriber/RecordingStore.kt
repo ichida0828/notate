@@ -60,9 +60,15 @@ object RecordingStore {
             }
             .sortedByDescending { it.info.startedAtMs }
 
-    /** title・course だけを書き換える（他の欄は今の session.json のまま）。 */
+    /**
+     * title・course だけを書き換える（他の欄は今の session.json のまま）。
+     * 名前が変わったときはユーザーが付けた名前なので titleAuto を false にする（科目だけ変えたときは AI の名前のまま）。
+     */
     fun updateMeta(dir: File, title: String, course: String) {
-        SessionStore.update(dir) { it.copy(title = title.trim(), course = course.trim()) }
+        SessionStore.update(dir) {
+            val t = title.trim()
+            it.copy(title = t, titleAuto = if (t == it.title) it.titleAuto else false, course = course.trim())
+        }
     }
 
     /** 科目だけを書き換える（通知のボタンから）。 */

@@ -129,6 +129,28 @@ object LlmPrompts {
         return listOf(ChatMessage.system(system), ChatMessage.user(notes))
     }
 
+    /** 要約から録音の短い名前を作る入力。 */
+    fun titleMessages(summary: String): List<ChatMessage> = listOf(
+        ChatMessage.system(
+            "録音の要約から、内容を表す短い題名を日本語で1つ作る。20字前後。" +
+                "記号や『』・括弧、「講義」「録音」などの語は付けない。題名だけを1行で出力する。",
+        ),
+        ChatMessage.user(summary),
+    )
+
+    private const val TITLE_MAX = 30
+    private val TITLE_PREFIX = Regex("^(題名|タイトル|題目|件名)\\s*[:：]\\s*")
+    private const val TITLE_QUOTES = "「」『』\"'“”‘’`*#（）()[]【】<>＜＞ 　"
+
+    /** モデルの出力から題名を取り出す。1行目だけ使い、前後の記号・引用符・「題名：」を除いて 30 字で切る。空なら空文字。 */
+    fun cleanTitle(raw: String): String {
+        val first = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return ""
+        var t = first.trim { it in TITLE_QUOTES }
+        t = TITLE_PREFIX.replace(t, "")
+        t = t.trim { it in TITLE_QUOTES }
+        return t.take(TITLE_MAX).trim()
+    }
+
     /** 質問用の system。[body] は時刻付きの本文、または要約。 */
     fun askSystem(body: String, glossary: String, isSummary: Boolean): String {
         val kind = if (isSummary) "要約（本文が長いため、本文の代わりに要約を渡します）" else "文字起こしの本文（行頭は `[hh:mm:ss]` の時刻）"

@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lecturetranscriber.AppSettings
+import app.lecturetranscriber.AutoSummary
 import app.lecturetranscriber.BuildConfig
 import app.lecturetranscriber.CompatCheck
 import app.lecturetranscriber.CpuInfo
@@ -200,6 +201,7 @@ private fun SettingsMain(
     var transcribeLevel by remember { mutableStateOf(AppSettings.speedLevel(context, SpeedKind.TRANSCRIBE)) }
     var summaryLevel by remember { mutableStateOf(AppSettings.speedLevel(context, SpeedKind.SUMMARY)) }
     var llmModel by remember { mutableStateOf(AppSettings.llmModel(context)) }
+    var autoSummary by remember { mutableStateOf(AppSettings.autoSummary(context)) }
     // モデルの管理から戻ったあとも、入っている状態が最新になるよう、一覧を開くたびに数え直す
     val installed = remember { modelInstallCounts(context) }
     val glossaryCount = remember { countGlossaryEntries(context) }
@@ -310,6 +312,23 @@ private fun SettingsMain(
             AppSettings.setSpeedLevel(context, SpeedKind.SUMMARY, it)
         }
         Caption("変えると、次の要約でモデルを開き直します。端末内で動かすので時間がかかります", Modifier.padding(top = 4.dp))
+        val setAutoSummary = { on: Boolean ->
+            autoSummary = on
+            AppSettings.setAutoSummary(context, on)
+            AutoSummary.schedule(context)
+        }
+        SettingRow(
+            title = "充電中に自動で要約する",
+            summary = "充電中に、要約のない録音を新しい順に要約し、名前も付けます。自分で付けた名前は変えません",
+            onClick = { setAutoSummary(!autoSummary) },
+            trailing = {
+                Switch(
+                    checked = autoSummary,
+                    onCheckedChange = { setAutoSummary(it) },
+                    modifier = Modifier.padding(start = 12.dp),
+                )
+            },
+        )
 
         SectionHeader("その他")
         SettingRow(

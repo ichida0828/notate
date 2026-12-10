@@ -21,6 +21,8 @@ data class SessionInfo(
     val transcribed: Boolean = false,
     /** ユーザーが付けた名前。空なら日時から作った表示名を使う。 */
     val title: String = "",
+    /** title が AI の付けた名前か（ユーザーが付けた名前なら false。false の名前は AI に上書きさせない）。 */
+    val titleAuto: Boolean = false,
     /** 科目名（自由入力）。空なら未設定。 */
     val course: String = "",
 ) {
@@ -28,6 +30,16 @@ data class SessionInfo(
 
     /** 画面に出す名前。title が空なら「yyyy-MM-dd HH:mm の録音」。 */
     fun displayTitle(): String = displayTitle(title, startedAtMs)
+
+    /**
+     * AI の付けた名前 [name] を反映する。title が空か、前回も AI が付けた名前（titleAuto）のときだけ上書きし、
+     * ユーザーが自分で付けた名前は変えない。[name] が空なら何も変えない。
+     */
+    fun withAutoTitle(name: String): SessionInfo {
+        val n = name.trim()
+        if (n.isEmpty()) return this
+        return if (title.isBlank() || titleAuto) copy(title = n, titleAuto = true) else this
+    }
 
     companion object {
         const val STATE_RECORDING = "recording"
@@ -53,6 +65,7 @@ object SessionJson {
         o.put("transcriptBytes", s.transcriptBytes)
         o.put("transcribed", s.transcribed)
         o.put("title", s.title)
+        o.put("titleAuto", s.titleAuto)
         o.put("course", s.course)
         return o.toString(2)
     }
@@ -71,6 +84,7 @@ object SessionJson {
             transcriptBytes = o.optLong("transcriptBytes", 0),
             transcribed = o.optBoolean("transcribed", false),
             title = o.optString("title", ""),
+            titleAuto = o.optBoolean("titleAuto", false),
             course = o.optString("course", ""),
         )
     } catch (_: Exception) {
@@ -106,7 +120,7 @@ object SessionStore {
     @Synchronized
     fun writeKeepingMeta(dir: File, snapshot: SessionInfo) {
         val cur = read(dir)
-        write(dir, if (cur == null) snapshot else snapshot.copy(title = cur.title, course = cur.course))
+        write(dir, if (cur == null) snapshot else snapshot.copy(title = cur.title, titleAuto = cur.titleAuto, course = cur.course))
     }
 
     @Synchronized

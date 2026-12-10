@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import app.lecturetranscriber.RecordingState
 import app.lecturetranscriber.ui.AppTheme
+import app.lecturetranscriber.ui.ArchiveScreen
 import app.lecturetranscriber.ui.DetailScreen
 import app.lecturetranscriber.ui.HomeScreen
 import app.lecturetranscriber.ui.RecordingScreen
@@ -55,7 +56,10 @@ class MainActivity : ComponentActivity() {
             AppTheme {
                 Surface(Modifier.fillMaxSize()) {
                     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+                    // 検索の一致行から開いたときの開始位置（ミリ秒）
+                    var detailStartMs by rememberSaveable { mutableStateOf<Long?>(null) }
                     var showSettings by rememberSaveable { mutableStateOf(false) }
+                    var showArchive by rememberSaveable { mutableStateOf(false) }
                     var showRecording by rememberSaveable { mutableStateOf(false) }
                     val rec by RecordingState.state.collectAsState()
                     // 録音を始めたら全画面を自動で開き、止まったら自動で閉じる。
@@ -67,6 +71,7 @@ class MainActivity : ComponentActivity() {
                         if (rec.recording) {
                             detailId = null
                             showSettings = false
+                            showArchive = false
                         }
                         showRecording = rec.recording
                     }
@@ -77,27 +82,39 @@ class MainActivity : ComponentActivity() {
                         if (startRecording) {
                             detailId = null
                             showSettings = false
+                            showArchive = false
                         }
                     }
                     LaunchedEffect(open) {
                         open?.let {
                             detailId = it
+                            detailStartMs = null
                             showSettings = false
+                            showArchive = false
                             openRequest.value = null
                         }
                     }
 
-                    BackHandler(enabled = !showRecording && (detailId != null || showSettings)) {
-                        detailId = null
-                        showSettings = false
+                    BackHandler(enabled = !showRecording && (detailId != null || showSettings || showArchive)) {
+                        if (detailId != null || showSettings) {
+                            detailId = null
+                            showSettings = false
+                        } else {
+                            showArchive = false
+                        }
                     }
                     when {
                         showRecording && rec.recording -> RecordingScreen(onClose = { showRecording = false })
                         showSettings -> SettingsScreen(onBack = { showSettings = false })
-                        detailId != null -> DetailScreen(id = detailId!!, onBack = { detailId = null })
+                        detailId != null -> DetailScreen(id = detailId!!, startMs = detailStartMs, onBack = { detailId = null })
+                        showArchive -> ArchiveScreen(
+                            onOpenDetail = { id, ms -> detailId = id; detailStartMs = ms },
+                            onBack = { showArchive = false },
+                        )
                         else -> HomeScreen(
-                            onOpenDetail = { detailId = it },
+                            onOpenDetail = { id, ms -> detailId = id; detailStartMs = ms },
                             onOpenSettings = { showSettings = true },
+                            onOpenArchive = { showArchive = true },
                             onOpenRecording = { showRecording = true },
                             startRecordingRequest = startRecording,
                             onStartRecordingHandled = { startRecordingRequest.value = false },

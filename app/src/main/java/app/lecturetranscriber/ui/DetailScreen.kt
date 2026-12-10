@@ -144,7 +144,7 @@ private const val TAB_ASK = 3
 
 /** 詳しい画面（録音 1 件）。文字起こしの実行は [TranscriptionJobs] が持つので、離れても続く。 */
 @Composable
-fun DetailScreen(id: String, onBack: () -> Unit) {
+fun DetailScreen(id: String, startMs: Long? = null, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -332,6 +332,17 @@ fun DetailScreen(id: String, onBack: () -> Unit) {
             mp.start()
             applySpeed(mp)
             playing = true
+        }
+    }
+
+    // 検索の一致行から開いたときは、player が用意できたら一度だけその時刻へ飛んで再生する
+    // （本文タブの自動スクロールが、再生中の行へ動かす）
+    var startHandled by rememberSaveable(id, startMs) { mutableStateOf(false) }
+    LaunchedEffect(player, startMs) {
+        if (startMs != null && player != null && !startHandled) {
+            startHandled = true
+            tab = TAB_BODY
+            seekTo(startMs, play = true)
         }
     }
 

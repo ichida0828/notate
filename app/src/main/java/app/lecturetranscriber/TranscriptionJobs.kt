@@ -78,6 +78,8 @@ object TranscriptionJobs {
             } finally {
                 update(id) { it.copy(running = false, finishedSeq = it.finishedSeq + 1) }
                 synchronized(lock) { runningId = null }
+                // 文字起こしが済んだ録音を、充電中に自動で要約できるよう予約する
+                AutoSummary.schedule(app)
             }
         }
         return true

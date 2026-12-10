@@ -94,7 +94,8 @@ class WorkService : Service() {
             out["d:$id"] = Work("d:$id", id, null, "話者を区別中", st.percent, st.status.ifBlank { titleOf(id) })
         }
         for ((id, st) in l) {
-            if (!st.running) continue
+            // 充電中の自動要約は、自分の通知（AutoSummaryWorker）を出す
+            if (!st.running || st.auto) continue
             val title = when (st.kind) {
                 LlmKind.SUMMARY -> "要約中"
                 LlmKind.ASK -> "質問に回答中"

@@ -39,6 +39,8 @@ object AppSettings {
     private const val KEY_LIVE = "live_transcribe"
     private const val KEY_LIVE_THREADS = "live_threads"
     private const val KEY_SKIP_SILENCE = "skip_silence"
+    private const val KEY_ARCHIVED_COURSES = "archived_courses"
+    private const val KEY_AUTO_SUMMARY = "auto_summary"
     private const val LANG_AUTO = "auto"
 
     /** スレッド数の既定: min(4, CPU コア数)。 */
@@ -80,6 +82,24 @@ object AppSettings {
 
     fun setSkipSilence(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(KEY_SKIP_SILENCE, on).apply()
+    }
+
+    /** 一覧から「しまった」科目名の集合。 */
+    fun archivedCourses(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_ARCHIVED_COURSES, emptySet())?.toSet() ?: emptySet()
+
+    /** 科目をしまう／元に戻す。 */
+    fun setCourseArchived(context: Context, course: String, archived: Boolean) {
+        val set = archivedCourses(context).toMutableSet()
+        if (archived) set.add(course.trim()) else set.remove(course.trim())
+        prefs(context).edit().putStringSet(KEY_ARCHIVED_COURSES, set).apply()
+    }
+
+    /** 充電中に、要約のない録音を自動で要約して名前を付けるか（既定はオフ）。 */
+    fun autoSummary(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO_SUMMARY, false)
+
+    fun setAutoSummary(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_SUMMARY, on).apply()
     }
 
     /** 選んでいる要約モデル。 */

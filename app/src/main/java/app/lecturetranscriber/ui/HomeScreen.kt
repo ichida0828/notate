@@ -6,9 +6,12 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,10 +36,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -66,21 +70,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lecturetranscriber.AppSettings
 import app.lecturetranscriber.AudioImporter
 import app.lecturetranscriber.CompatCheck
 import app.lecturetranscriber.CpuInfo
+import app.lecturetranscriber.LlmJobs
 import app.lecturetranscriber.ModelStore
 import app.lecturetranscriber.RecordingEntry
 import app.lecturetranscriber.RecordingSearch
 import app.lecturetranscriber.RecordingService
 import app.lecturetranscriber.RecordingState
 import app.lecturetranscriber.RecordingStore
+import app.lecturetranscriber.SessionInfo
 import app.lecturetranscriber.Speakers
+import app.lecturetranscriber.SummaryPreview
 import app.lecturetranscriber.TranscriptFormat
 import app.lecturetranscriber.TranscriptionJobs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -89,8 +98,9 @@ import java.util.Locale
 /** ホーム: 録音・取り込み・検索・録音一覧。 */
 @Composable
 fun HomeScreen(
-    onOpenDetail: (String) -> Unit,
+    onOpenDetail: (String, Long?) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenArchive: () -> Unit,
     onOpenRecording: () -> Unit,
     startRecordingRequest: Boolean = false,
     onStartRecordingHandled: () -> Unit = {},
@@ -115,7 +125,9 @@ fun HomeScreen(
 
     var query by remember { mutableStateOf("") }
     var courseFilter by remember { mutableStateOf<String?>(null) }
-    var transcripts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var archived by remember { mutableStateOf(AppSettings.archivedCourses(context)) }
+    // 長押しで「しまう」を選んだ科目（確認ダイアログ用）
+    var archiveAsk by remember { mutableStateOf<String?>(null) }
 
     var searchOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -138,12 +150,12 @@ fun HomeScreen(
         listLoaded = true
     }
 
-    // 検索語があるときだけ、文字起こし本文を読む
-    LaunchedEffect(recordings, query) {
-        transcripts = if (query.isBlank()) emptyMap() else withContext(Dispatchers.IO) {
-            recordings.filter { it.hasTranscript }.associate { it.id to runCatching { it.transcriptFile.readText() }.getOrDefault("") }
-        }
+    // しまった科目の録音は、一覧にも検索結果にも出さない
+    val visible = remember(recordings, archived) {
+        RecordingSearch.filterArchived(recordings, archived, archivedOnly = false) { it.info.course }
     }
+    // 検索語があるときだけ、文字起こし本文と要約を読む
+    val docs = rememberSearchDocs(visible, query)
 
     fun beginRecording() {
         error = null
@@ -203,16 +215,37 @@ fun HomeScreen(
         }
     }
 
-    val courses = remember(recordings) { RecordingStore.courses(recordings) }
+    val courses = remember(visible) { RecordingStore.courses(visible) }
+    // 名前と科目の編集で選べる科目（しまった科目も含む）
+    val allCourses = remember(recordings) { RecordingStore.courses(recordings) }
     val activeCourse = courseFilter?.takeIf { it in courses }
-    val shown = remember(recordings, query, activeCourse, transcripts) {
-        recordings.filter {
-            RecordingSearch.matches(it.info.displayTitle(), it.info.course, transcripts[it.id].orEmpty(), query, activeCourse)
-        }
+    val shown = remember(visible, query, activeCourse, docs) {
+        visible.filter { it.matchesQuery(docs[it.id], query, activeCourse) }
+    }
+    val hasArchived = remember(recordings, archived) {
+        recordings.any { RecordingSearch.isArchived(it.info.course, archived) }
     }
     // 日付ごとに区切る（一覧は新しい順のまま）
     val groups = remember(shown) { shown.groupBy { dayStart(it.info.startedAtMs) }.entries.toList() }
     val activeEntry = recordings.firstOrNull { it.id == rec.activeId }
+
+    archiveAsk?.let { course ->
+        val count = visible.count { it.info.course.trim() == course }
+        AlertDialog(
+            onDismissRequest = { archiveAsk = null },
+            title = { Text("この科目をしまう") },
+            text = { Text("${course}の録音 $count 件を一覧から外します。右上のメニューの「しまった科目」からいつでも見られます。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    AppSettings.setCourseArchived(context, course, true)
+                    archived = AppSettings.archivedCourses(context)
+                    if (courseFilter == course) courseFilter = null
+                    archiveAsk = null
+                }) { Text("しまう") }
+            },
+            dismissButton = { TextButton(onClick = { archiveAsk = null }) { Text("やめる") } },
+        )
+    }
 
     Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         LazyColumn(
@@ -243,6 +276,9 @@ fun HomeScreen(
                                     audioPicker.launch(arrayOf("audio/*", "video/mp4"))
                                 },
                             )
+                            if (hasArchived) {
+                                DropdownMenuItem(text = { Text("しまった科目") }, onClick = { menuOpen = false; onOpenArchive() })
+                            }
                             DropdownMenuItem(text = { Text("設定") }, onClick = { menuOpen = false; onOpenSettings() })
                         }
                     }
@@ -265,7 +301,7 @@ fun HomeScreen(
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        label = { Text("検索（名前・科目・本文）") },
+                        label = { Text("検索（名前・科目・本文・要約）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                     )
@@ -276,8 +312,10 @@ fun HomeScreen(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CourseChip("すべて", activeCourse == null) { courseFilter = null }
-                    for (c in courses) CourseChip(c, activeCourse == c) { courseFilter = c }
+                    CourseChip("すべて", activeCourse == null, onClick = { courseFilter = null })
+                    for (c in courses) {
+                        CourseChip(c, activeCourse == c, onClick = { courseFilter = c }, onArchive = { archiveAsk = c })
+                    }
                 }
             }
 
@@ -329,7 +367,16 @@ fun HomeScreen(
                     )
                 }
                 items(list, key = { it.id }) { entry ->
-                    RecordingRow(entry, recordingNow = entry.id == rec.activeId, onClick = { onOpenDetail(entry.id) })
+                    RecordingRow(
+                        entry,
+                        recordingNow = entry.id == rec.activeId,
+                        onClick = { onOpenDetail(entry.id, null) },
+                        query = query,
+                        doc = docs[entry.id],
+                        onHitClick = { ms -> onOpenDetail(entry.id, ms) },
+                        courses = allCourses,
+                        onChanged = { refreshTick++ },
+                    )
                 }
             }
         }
@@ -357,23 +404,36 @@ fun HomeScreen(
     }
 }
 
+/** 科目のチップ。長押しで「この科目をしまう」のメニューを出す（[onArchive] が null なら出さない）。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CourseChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label) },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        ),
-        border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = selected,
-            borderColor = MaterialTheme.colorScheme.outlineVariant,
-            selectedBorderColor = MaterialTheme.colorScheme.secondaryContainer,
-        ),
-    )
+internal fun CourseChip(label: String, selected: Boolean, onClick: () -> Unit, onArchive: (() -> Unit)? = null) {
+    var menu by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (selected) colors.secondaryContainer else Color.Transparent,
+            border = if (selected) null else BorderStroke(1.dp, colors.outlineVariant),
+            modifier = Modifier
+                .height(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .combinedClickable(onClick = onClick, onLongClick = if (onArchive != null) ({ menu = true }) else null),
+        ) {
+            Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                )
+            }
+        }
+        if (onArchive != null) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("この科目をしまう") }, onClick = { menu = false; onArchive() })
+            }
+        }
+    }
 }
 
 /** 録音中の小さな帯。タップで録音中の全画面を開く。 */
@@ -402,13 +462,13 @@ private fun RecordingBand(elapsedSec: Long, course: String, bookmarks: Int, onCl
     }
 }
 
-private fun dayStart(ms: Long): Long = Calendar.getInstance().apply {
+internal fun dayStart(ms: Long): Long = Calendar.getInstance().apply {
     timeInMillis = ms
     set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
 }.timeInMillis
 
 /** 「今日」「昨日」「12月8日（月）」。 */
-private fun dayLabel(dayMs: Long): String {
+internal fun dayLabel(dayMs: Long): String {
     val today = dayStart(System.currentTimeMillis())
     val days = Math.round((today - dayMs) / 86_400_000.0)
     return when (days) {
@@ -418,8 +478,25 @@ private fun dayLabel(dayMs: Long): String {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RecordingRow(entry: RecordingEntry, recordingNow: Boolean, onClick: () -> Unit) {
+internal fun RecordingRow(
+    entry: RecordingEntry,
+    recordingNow: Boolean,
+    onClick: () -> Unit,
+    query: String = "",
+    doc: SearchDoc? = null,
+    onHitClick: (Long) -> Unit = {},
+    /** 「名前と科目を編集」で選べる既存の科目。 */
+    courses: List<String> = emptyList(),
+    /** 長押しメニューで名前・科目を変えた、または削除したあと（一覧を読み直す）。 */
+    onChanged: () -> Unit = {},
+) {
+    val scope = rememberCoroutineScope()
+    var menuOpen by remember { mutableStateOf(false) }
+    var showEdit by remember { mutableStateOf(false) }
+    var showDelete by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf(false) }
     val jobs by TranscriptionJobs.states.collectAsState()
     val job = jobs[entry.id]
     // 録音中のものも開ける（詳しい画面では本文と写真だけ見られる）
@@ -442,11 +519,25 @@ private fun RecordingRow(entry: RecordingEntry, recordingNow: Boolean, onClick: 
             d.speakers.distinct().take(3).map { d.nameOf(it).take(1) }
         }
     }
+    // 要約の書き出し（要約が無ければ null）。要約が作り直されたら読み直す
+    val llmJob = LlmJobs.states.collectAsState().value[entry.id]
+    val preview by produceState<String?>(null, entry.id, llmJob?.finishedSeq, llmJob?.running) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                File(entry.dir, LlmJobs.SUMMARY_FILE).takeIf { it.isFile }?.readText()?.let { SummaryPreview.extract(it) }
+            }.getOrNull()
+        }
+    }
     val primary = MaterialTheme.colorScheme.primary
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(enabled = clickable, onClick = onClick)
+            .combinedClickable(
+                enabled = clickable,
+                onClick = onClick,
+                // 録音が終わったものだけ、長押しで編集・削除のメニュー
+                onLongClick = if (entry.info.isFinished && !recordingNow) ({ menuOpen = true }) else null,
+            )
             .padding(vertical = 10.dp)
             .alpha(if (clickable) 1f else 0.6f),
     ) {
@@ -485,6 +576,19 @@ private fun RecordingRow(entry: RecordingEntry, recordingNow: Boolean, onClick: 
                 }
             }
         }
+        preview?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        if (query.isNotBlank() && doc != null) {
+            SearchHitLines(doc, query, onHitClick, Modifier.padding(top = 4.dp))
+        }
         if (running) {
             val p = percent
             if (p != null) {
@@ -493,6 +597,56 @@ private fun RecordingRow(entry: RecordingEntry, recordingNow: Boolean, onClick: 
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(2.dp), color = primary)
             }
         }
+        if (deleteError) {
+            Text("削除できませんでした", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(text = { Text("名前と科目を編集") }, onClick = { menuOpen = false; showEdit = true })
+            val deletable = !running
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("削除", color = if (deletable) MaterialTheme.colorScheme.error else Color.Unspecified)
+                        if (!deletable) {
+                            Text("文字起こし中は削除できません", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                enabled = deletable,
+                onClick = { menuOpen = false; showDelete = true },
+            )
+        }
+    }
+    if (showEdit) {
+        EditMetaDialog(
+            initialTitle = entry.info.title,
+            initialCourse = entry.info.course,
+            titleHint = SessionInfo.displayTitle("", entry.info.startedAtMs),
+            courses = courses,
+            onDismiss = { showEdit = false },
+            onSave = { title, course ->
+                showEdit = false
+                scope.launch {
+                    withContext(Dispatchers.IO) { RecordingStore.updateMeta(entry.dir, title, course) }
+                    onChanged()
+                }
+            },
+        )
+    }
+    if (showDelete) {
+        ConfirmDeleteDialog(
+            onDismiss = { showDelete = false },
+            onConfirm = {
+                showDelete = false
+                scope.launch {
+                    // 消す直前にもう一度確かめる（長押しのあとで文字起こしが始まっていたら消さない）
+                    val ok = TranscriptionJobs.states.value[entry.id]?.running != true &&
+                        withContext(Dispatchers.IO) { RecordingStore.delete(entry.dir) }
+                    deleteError = !ok
+                    if (ok) onChanged()
+                }
+            },
+        )
     }
 }
 
