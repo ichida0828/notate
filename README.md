@@ -233,6 +233,7 @@ title / course（古い session.json の kind は読み飛ばす）、話者の�
 
 ## ライセンス
 
+- このリポジトリのコード: MIT（`LICENSE`）
 - CrispASR: MIT
 - 話者の区別モデル: pyannote segmentation 3.0 は MIT、NVIDIA TitaNet-Large は CC-BY-4.0（上の表を参照）
 - Cohere Transcribe 2 Nano のモデル: Apache 2.0
